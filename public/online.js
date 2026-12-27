@@ -107,9 +107,9 @@
   }
   let late = 0;
   function status(s) {
-    clearTimeout(late);
+    if (s.state === 'reconnecting') { if (ui) ui.reset(); late = late || setTimeout(() => banner('Connection lost. Trying again…'), 1500); return; }      // every try says this again
+    clearTimeout(late); late = 0;
     if (s.state === 'online') return banner('');
-    if (s.state === 'reconnecting') { if (ui) ui.reset(); late = setTimeout(() => banner('Connection lost. Trying again…'), 1500); return; }
     if (s.state === 'replaced') return banner('You opened this match somewhere else. Reload to play here.');
     if (s.state === 'removed') return gone(last && last.room ? '' : 'You are no longer in that room.');
     if (s.state === 'gone') return gone('That room is closed. Create a new one.');
