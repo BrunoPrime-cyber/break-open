@@ -535,9 +535,9 @@
 
   /* ================================================================== THE END OF A MATCH
      Who won and how, then the match in numbers that the engine counted while it was played (Engine.ending). The page adds its own buttons.
-     o = {map, troops, rules, me}, as for mount */
+     The troops and rules are those the match was played with. o = {map, me}, as for mount */
   function ending(Engine, s, o) {
-    const book = makeBook(o); book.state = s; const E = Engine.ending(s), w = E.winner, st = E.story, P = READ.players(s), me = book.me, own = p => book.map.territories.filter(t => book.land(t.id).owner === p), caps = p => own(p).filter(t => t.capital).length;
+    const D = s.data, book = makeBook({ map: o.map, me: o.me, rules: D.rules, troops: Object.assign({}, D.troops, { units: D.troops.units.map(u => Object.assign({}, u)) }) }); book.state = s; const E = Engine.ending(s), w = E.winner, st = E.story, P = READ.players(s), me = book.me, own = p => book.map.territories.filter(t => book.land(t.id).owner === p), caps = p => own(p).filter(t => t.capital).length;
     const W = book.name(w), S = book.name(E.second), was = p => p === me ? 'were' : 'was', all = book.map.territories.filter(t => t.capital).length;
     const tie = { capitals: 'more capitals', land: 'more land', army: 'the stronger army' }[E.tie];
     const how = E.how === 'capitals' ? `${W} took all ${all} capitals, in round ${E.round}.` : E.how === 'last' ? `${W} ${was(w).replace('was', 'is').replace('were', 'are')} the last one standing, in round ${E.round}.`

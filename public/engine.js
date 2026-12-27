@@ -582,7 +582,7 @@
   //   log: [{ t: round, p: who, by: whose turn it was, if not theirs, k: take | hold | shell | out | truce, ... }], no older than anybody's last turn; only what every player may know
   const newStory = (n, since, late) => Object.assign({ since, of: Array.from({ length: n }, () => ({ caps: 0, won: 0, lost: 0, top: null })), kills: {}, lands: [], caps: [], log: [] }, late ? { late: true } : {});
   const when = (x, n) => x.t * n + (x.by == null ? x.p : x.by);      // turns in order
-  const TOLD = new Set(['battle', 'round', 'death', 'capture', 'elimination', 'truce', 'turn', 'win']);
+  const TOLD = new Set(['battle', 'round', 'death', 'capture', 'elimination', 'truce', 'turn', 'win', 'power']);
   function record(g) {
     const { s, D } = g;
     if (!g.events.some((e) => TOLD.has(e.type))) return;
@@ -606,6 +606,7 @@
         const { p, unit } = who[h.by], k = kills[h.by] = (kills[h.by] || 0) + 1;
         if (!of[p].top || k > of[p].top.kills) of[p].top = { id: h.by, unit, kills: k };
       } break;
+      case 'power': who = {}; line = e.enemy == null ? null : log(e.player, 'shell', { at: e.at, e: e.enemy, n: 0 }); break;      // a commander power that hits a rival from afar
       case 'death':
         delete kills[e.troop];
         if (e.player == null) break;

@@ -92,7 +92,7 @@
   let final = null, looking = false, next = false;        // final = {html, won, me}: made once, because the match itself is gone when the room is open again
   function result() {
     const s = over; if (!s || !last || looking) return;
-    if (!final) { const me = last.me.player; final = { me, won: s.winner === me, html: WarUI.ending(Engine, s, { map: data.map, troops: DATA.troops, rules: data.rules, me }) }; }
+    if (!final) { const me = last.me.player; final = { me, won: s.winner === me, html: WarUI.ending(Engine, s, { map: data.map, me }) }; }
     const open = last.room.status === 'lobby', here = last.room.seats.filter(p => !p.bot).length;
     A.card(`${final.html}${open ? '<p><b>The room is open again</b> for the next match.</p>' : ''}<p class="msg">${esc(note)}</p><button class="go stick" data-go="netagain">Play again<small>${here > 1 ? `Same room, same ${here === 2 ? 'friend' : 'friends'}` : 'Same room'}</small></button><div class="two"><button class="alt" data-go="netlook">See the final map</button><button class="alt" data-go="netleave">Leave room</button></div>`);
     if (!result.done || result.done !== matchNo) { result.done = matchNo; Feel.play({ type: final.won ? 'win' : 'loss', player: final.won ? final.me : s.winner }, null, { still: true }); }

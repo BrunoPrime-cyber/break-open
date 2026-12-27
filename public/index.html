@@ -117,7 +117,7 @@ function home() { run++; me = 0; view = 'setup'; paint(MAPS[pick.map].data); car
 let cheered = 0;
 function result(s) {
   const won = s.winner === 0, top = $('card').scrollTop; paint(DATA_MAP());
-  $('card')._html = null; $('card').innerHTML = `${WarUI.ending(Engine, s, { map: DATA_MAP(), troops: DATA.troops, rules: s.data.rules, me: 0 })}
+  $('card')._html = null; $('card').innerHTML = `${WarUI.ending(Engine, s, { map: DATA_MAP(), me: 0 })}
     <button class="go stick" data-go="replay">Play again<small>Same map, same rivals</small></button><div class="two"><button class="alt" data-go="look">See the final map</button><button class="alt" data-go="leave">Back</button></div>`;
   $('card').scrollTop = $('start').hidden ? 0 : top; $('start').hidden = false; if (cheered !== run) { cheered = run; Feel.play({ type: won ? 'win' : 'loss', player: won ? 0 : s.winner }, null, { still: true }); }
 }
