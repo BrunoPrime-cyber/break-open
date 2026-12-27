@@ -353,6 +353,8 @@
   function idle(book, id) {
     const L = book.land(id), T = L.troops, ph = book.state.phase; if (L.owner !== book.me || !book.mine() || !T.length || Object.keys(book.targets(id)).length) return '';
     if (T.length === 1) return 'One troop must always stay on each land.' + (ph === 'buy' ? ' Buy or move more here to go on from it.' : ' This one cannot leave.');
+    const next = book.map.territories.filter(t => nextTo(book, id, t.id) && book.land(t.id).owner !== book.me);
+    if (ph !== 'fortify' && next.length && next.every(t => pactWith(book, book.land(t.id).owner))) return 'Every land next to this one is under a truce with you.';
     if (T.every(q => q.acted)) return ph === 'war' ? 'These troops are done for this turn.' : ph === 'buy' ? 'These troops have moved, and no enemy is next to them.' : 'These troops have moved. Each moves once.';
     if (ph === 'fortify') return 'No other land of yours is in reach with room.';
     return !book.map.territories.some(t => nextTo(book, id, t.id) && book.land(t.id).owner !== book.me) ? 'No enemy is next to this land.' : T.some(q => thirsty(book, q)) ? 'No oil left. Tanks and Aircraft cannot attack without it.' : 'These troops cannot attack the lands next to them.';
@@ -573,8 +575,9 @@
     /* ----- first match: the hint line turns into a tip for what to do now, with an arrow on the map or a ring on the button.
        It follows the player, never blocks anything, and is gone for good after round 2 or with one tap. o.tips = {on(), off()} ----- */
     const known = {}; let tip = null;
-    function tipNow() {
+    function tipNow() {      // an offer of a truce comes first: its card lies over the top of the map, where an arrow could start
       const s = book.state, ph = s.phase, round = READ.round(s); if (!o.tips || !o.tips.on() || book.over || !book.mine()) return null; if (round > 2) { o.tips.off(); return null; }
+      const asks = truceCan(book).answer[0]; if (asks != null) return { text: `${esc(book.name(asks))} offers a truce. Answer at the top, or just play on.` };
       const moves = book.legal.moves, size = id => book.land(id).troops.length, mine = id => book.land(id).owner === book.me, cap = book.map.territories.find(t => t.founder === book.me);
       const arrow = (m, text) => ({ text, from: m.from, to: m.to }), big = (a, b) => size(b.from) - size(a.from);
       if (ph === 'fortify') { const g = cap && mine(cap.id) && size(cap.id) < 3 && moves.filter(m => m.to === cap.id && size(m.from) > 2).sort(big)[0]; return g ? arrow(g, 'Guard your capital: drag troops to it. Then press End turn.') : { text: 'Last step: guard your land if you like. Then press End turn.', ring: 'end' }; }
