@@ -108,7 +108,7 @@
       let best = null;
       for (const b of legal.buy) for (const { id } of spots) {
         if (!b.territories.includes(id)) continue;
-        const u = unit[b.unit], A = at(id).troops, n = { id: -1, unit: u.id, hp: u.hp, xp: 0 }, c = total(side.price[u.id] || u.cost); let gain = 0;
+        const u = unit[b.unit], A = at(id).troops, n = { id: -1, unit: u.id, hp: u.hp, xp: side.rules.startXp || 0 }, c = total(side.price[u.id] || u.cost); let gain = 0;
         if (u.range) { // guns behind the front: worth it while there is something big to soften, but only a few of them
           const guns = all.filter((t) => unit[t.unit].range).length, reach = new Set(near(id)); if (u.range > 1) [...reach].forEach((q) => near(q).forEach((r) => reach.add(r)));
           const big = Math.max(0, ...[...reach].filter((q) => !mine(q) && !still(at(q).owner)).map((q) => at(q).troops.reduce((s, t) => s + (u.hit[t.unit] <= 3 ? 1.3 : .75), 0))); gain = Math.min(5, big) * 1.7 * (u.strikeDice || 1) / 2 * (guns * 4.5 < all.length && A.filter((t) => unit[t.unit].range).length < 2 ? 1 : .08) + (A.some(fights) ? 0 : -3);

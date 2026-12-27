@@ -409,8 +409,8 @@
       for (const k in ids) e.params[k] = names[k] ? this.name(ids[k]) : k === 'unit' ? this.T.units[this.T.at[ids[k]]].name : ids[k];
       throw e;
     }
-    newTroop(id) {
-      const u = this.T.units[this.T.at[id]], t = { id: this.s.nextId++, unit: id, hp: u.hp, xp: 0, acted: false };
+    newTroop(id, p) {                     // startXp: some armies' troops arrive with experience
+      const u = this.T.units[this.T.at[id]], t = { id: this.s.nextId++, unit: id, hp: u.hp, xp: sideOf(this.s, this.D, p).rules.startXp || 0, acted: false };
       t.hp = maxHpOf(this.T, t);
       return u.rule.flags ? Object.assign(t, u.rule.flags) : t;
     }
@@ -630,7 +630,7 @@
       t.troops = (given.troops || []).map((x) => {
         const unit = typeof x === 'string' ? own[x] || x : x.unit;
         if (D.T.at[unit] == null) fail(`Unknown unit "${unit}".`);
-        const made = Object.assign(g.newTroop(unit), typeof x === 'string' ? {} : x);
+        const made = Object.assign(g.newTroop(unit, t.owner), typeof x === 'string' ? {} : x);
         if ('fresh' in made) made.fresh = false;   // already in place before turn 1
         return made;
       });
@@ -901,7 +901,7 @@
       }
       if (limited(s, D, p, u)) s.buildAt = a.at;
       g.pay(p, cost, -1);
-      const troop = g.newTroop(a.unit);
+      const troop = g.newTroop(a.unit, p);
       if (!D.rules.freshActs) troop.acted = true;
       g.touch(a.at).troops.push(troop);
       g.events.push({ type: 'buy', player: p, at: a.at, troop, cost, hidden: u.hidden });
