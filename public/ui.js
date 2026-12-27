@@ -655,6 +655,7 @@
     sheet.addEventListener('pointermove', e => { if (!drag) return; drag.d = Math.max(0, e.clientY - drag.y); sheet.style.transition = 'none'; sheet.style.transform = `translateY(${drag.d}px)`; });
     const drop = () => { if (!drag) return; const d = drag.d; drag = null; sheet.style.transition = ''; sheet.style.transform = ''; if (d > 70) close(); }; sheet.addEventListener('pointerup', drop); sheet.addEventListener('pointercancel', drop);
 
+    toastEl.addEventListener('click', e => { if (!e.target.closest('button')) toastEl.classList.remove('on'); });      // it lies over the lowest lands: a tap puts it away
     let tt = 0; function toast(text, act) { clearTimeout(tt); toastEl.innerHTML = `<span>${esc(text)}</span>${act ? `<button>${esc(act.label)}</button>` : ''}`; toastEl.classList.add('on'); if (act) toastEl.querySelector('button').onclick = () => { toastEl.classList.remove('on'); act.run(); }; tt = setTimeout(() => toastEl.classList.remove('on'), act ? 6000 : 3200); }
     const hush = () => toastEl.classList.remove('on');      // what was said in one step is wrong in the next
     let topH = 0; const inset = () => { topH = top.offsetHeight; newsEl.style.top = topH + 'px'; map.setInset({ top: topH, bottom: bot.offsetHeight }); toastEl.style.bottom = bot.offsetHeight + 10 + 'px'; };
