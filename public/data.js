@@ -408,9 +408,9 @@ const DATA = {
   "name": "The Hush",
   "line": "Arrive first, shoot first, be gone.",
   "strong": "Nobody has to stay behind. The whole army may go.",
-  "weak": "Every troop costs 1 more.",
+  "weak": "Tanks and Artillery cost 1 more steel.",
   "rules": { "mustLeave": 0 },
-  "cost": { "INF": { "food": 1 }, "RKT": { "steel": 1 }, "TNK": { "steel": 1 }, "ART": { "steel": 1 }, "AIR": { "oil": 1 }, "NJP": { "money": 1 } },
+  "cost": { "TNK": { "steel": 1 }, "ART": { "steel": 1 } },
   "troop": { "id": "NJP", "base": "PAR", "name": "Night Jumpers", "short": "Paratroopers who shoot before the enemy can.",
    "power": "Jumps over one land and attacks what is behind it. In the first clash it shoots before the enemy can.",
    "first": 1 }
