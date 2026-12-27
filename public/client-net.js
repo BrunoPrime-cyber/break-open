@@ -39,6 +39,7 @@
     let state = 'idle';
     let queue = Promise.resolve();
     let hiddenAt = 0;
+    let asked = 0;
 
     const status = (s) => {
       if (s === state && s !== 'reconnecting') return;
@@ -121,7 +122,8 @@
 
     async function read(mine) {
       stream = new AbortController();
-      const r = await fetch(`${base}/api/stream?code=${encodeURIComponent(seat.code)}`, {
+      asked = Math.max(asked + 1, Date.now()); // when this line was asked for: an unlocked phone may ask twice at once, and only the last one counts
+      const r = await fetch(`${base}/api/stream?code=${encodeURIComponent(seat.code)}&at=${asked}`, {
         headers: { Authorization: `Bearer ${seat.token}`, Accept: 'text/event-stream' }, signal: stream.signal, cache: 'no-store',
       });
       if (mine !== run) return;

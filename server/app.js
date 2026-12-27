@@ -584,11 +584,13 @@ function createApp(opts = {}) {
     if (s) s.res.destroy(); // 'close' does the rest
   }
 
-  function openStream(req, res, room, seat, url) {
+  function openStream(res, room, seat, url, hash) {
     if (closing) throw new Refused('restarting', 503);
+    const at = Number(url.searchParams.get('at')) || 0, late = seat.stream && seat.stream.hash === hash ? seat.stream.at - at : 0;
+    if (at && late > 0 && late < 60e3) throw new Refused('movedOn', 409); // asked for before the line that is open now, but slower on the way: it must not push that one out
     endStream(seat, 'replaced'); // the newest phone or tab with the token holds the seat
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
-    const stream = { res, seat, heard: Date.now() };
+    const stream = { res, seat, hash, at, heard: Date.now() };
     seat.stream = stream;
     seat.away = false;
     res.on('error', () => {});
@@ -700,7 +702,7 @@ function createApp(opts = {}) {
     if (route === 'stream' && req.method === 'GET') {
       const hash = hashOf(req);
       const room = find(url.searchParams.get('code'));
-      return openStream(req, res, room, getSeat(room, hash), url);
+      return openStream(res, room, getSeat(room, hash), url, hash);
     }
     if (req.method !== 'POST') throw new Refused('badMessage', 404);
     const hash = hashOf(req);

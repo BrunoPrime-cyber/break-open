@@ -79,6 +79,12 @@ const fails = async (work) => { try { await work(); return ''; } catch (e) { ret
     // someone leaves: the bot that takes over is bound by the truce too
     await until(() => mine(a), 12000); await a.net.send({ type: 'truceOffer', who: 2 }); await a.net.send({ type: 'end' }); await until(() => mine(b)); await b.net.send({ type: 'end' }); await until(() => mine(c)); await c.net.send({ type: 'truceAccept', who: 0 }); let hits = 0; a.check = (v) => { hits += (v.events || []).filter((e) => e.type === 'battle' && e.player === 2 && e.enemy === 0).length; };
     await c.net.room('leave'); t('the truce holds when a bot takes over', await until(() => mine(a) && a.v.room.seats.some((s) => s.player === 2 && s.bot) && pacts(a).pacts.length === 1 && !hits, 12000)); P3.forEach((p) => p.net.close()); await slow.stop(); }
+  // phones in real life
+  const again = async (saveKey = KEY, more) => { await app.stop(); app = createApp({ settings: { ...quick, ...more }, saveKey }); await app.start(port, '127.0.0.1'); }, copy = (x) => JSON.parse(JSON.stringify(x)), reopen = async (box) => { const p = phone(url); Object.assign(p.box, box); await p.net.resume(); return p; };
+  const party = async (names, set) => { const ps = names.map(() => phone(url)); await ps[0].net.newRoom(names[0], { seats: names.length, ...set }); await until(() => ps[0].v); for (let i = 1; i < ps.length; i++) await ps[i].net.join(ps[0].v.room.code, names[i]); await until(() => ps.every((p) => p.v && p.v.room.seats.length === ps.length)); return ps; }, bye = (...ps) => ps.forEach((p) => p.net.close());
+  { const [a] = await party(['A'], { seats: 2 }), real = fetch, b = phone(url); Object.assign(b.box, a.box); let slow = 1;
+    globalThis.fetch = (u, o) => (String(u).includes('/stream') && slow-- > 0 ? new Promise((yes, no) => { o.signal.addEventListener('abort', () => no(new Error('aborted'))); setTimeout(() => real(u, { headers: o.headers }).then(yes, no), 100); }) : real(u, o));
+    await b.net.resume(); await wait(20); await b.net.resume(); await wait(300); globalThis.fetch = real; t('unlocked phone asks for two lines at once: the older one does not push it out', b.st === 'online'); bye(a, b); }
   t('no other file can be read', (await Promise.all(['/server/app.js', '/../server/app.js', '/%2e%2e/test.js', '/constructor'].map((p) => fetch(url + p).then((r) => r.status)))).every((s) => s === 404));
   await app.stop(); console.log(`${ok} checks passed, ${bad} failed`); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
