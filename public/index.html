@@ -83,7 +83,7 @@ function card() {
   const saved = match && match.state.phase !== 'over';
   $('card')._html = null; $('card').innerHTML = view === 'how' ? `<h2>How to play</h2><ul class="how">
     <li><b>Goal:</b> every player has one capital. Take them all to win. After round ${R.turnLimit}, most points wins.</li></ul>
-    <ol class="three"><li><b>Build and move.</b> Buy troops and move them, in any order. Buying ends at your first attack.</li><li><b>Attack.</b> Drag an army onto an enemy. If it wins, it can go on and attack again.</li><li><b>Fortify.</b> Move troops to guard what you took. Then end your turn.</li></ol>
+    <ol class="three"><li><b>Build and move.</b> Buy troops and move them, in any order. Buying ends at your first attack.</li><li><b>Attack.</b> Drag an army onto a land next to it: a rival’s, or a grey one that nobody owns. If it wins, it can attack again.</li><li><b>Fortify.</b> Move troops to guard what you took. Then end your turn.</li></ol>
     <ul class="how"><li><b>If you lose your capital</b> you are not out. You lose its income, but you can still buy troops on any land you own and take it back.</li>
     <li><b>Cities</b> pay 2 and heal the troops in them. Other lands pay 1.</li>
     <li><b>Limits:</b> up to ${DATA.troops.stack} troops on each land, and one must stay behind.</li>
@@ -109,6 +109,8 @@ function result(s) {
 let mapKey = '', mapNow = null;
 const DATA_MAP = () => { const k = match.map + match.homes.join(); if (k !== mapKey) { mapKey = k; const m = MAPS[match.map].data; mapNow = Object.assign({}, m, { territories: m.territories.map(t => { const p = match.homes.indexOf(t.id); return Object.assign({}, t, { capital: p >= 0 }, p >= 0 ? { founder: p, flag: WarUI.PALETTE[p] } : {}); }) }); } return mapNow; };
 const extra = () => `<div class="extra">${window.Online && Online.on ? Online.about() : ''}<button data-go="sound">${Sound.muted ? 'Turn sound on' : 'Turn sound off'}</button><button data-go="${window.Online && Online.on ? 'netleave' : 'home'}">Leave match</button></div>`;
+/* tips in the first match: on until they have done their work or were switched off, then off for good */
+const tips = { on: () => store.get('breakopen.tips') !== 0, off() { store.set('breakopen.tips', 0); } };
 /* sound: your own actions in full, rivals only when they touch you */
 let lastBuy = 0;
 function hear(ev) {
@@ -126,7 +128,7 @@ function begin(m) {
   match = m; const old = $('game'), box = document.createElement('div'); box.id = 'game'; old.replaceWith(box); $('start').hidden = true; const map = DATA_MAP(), s = m.state;
   Feel.setup({ troops: DATA.troops, map, me: 0, color: o => o == null ? null : s.players[o].color });
   window.ui = WarUI.connect(box, Engine, s, { map, troops: DATA.troops, rules: s.data.rules, me: 0, extra,
-    bot: q => Bots.next(q, { level: m.level, style: STYLES[(q.player + m.salt) % 4], seed: m.salt }),
+    tips, bot: q => Bots.next(q, { level: m.level, style: STYLES[(q.player + m.salt) % 4], seed: m.salt }),
     onState: q => { if (!live()) return; match.state = q; store.set(KEY, match); }, onEvents: ev => { if (live()) hear(ev); },
     onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el),
     onBattle: f => { if (f.winner === 'atk') Sound.play(DATA_MAP().territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); },
@@ -150,7 +152,7 @@ document.addEventListener('click', e => {
   else if (go === 'sound') { Sound.setMuted(!Sound.muted); b.textContent = Sound.muted ? 'Turn sound on' : 'Turn sound off'; if (!Sound.muted) Sound.bed(true); }
 });
 /* what online.js needs from this page */
-window.App = { $, store, pick, seg, paint, MAPS, R, hear, extra, home,
+window.App = { $, store, pick, seg, paint, MAPS, R, hear, extra, home, tips,
   as(p) { me = p; }, card(html) { const c = $('card'), a = document.activeElement, id = a && c.contains(a) ? a.id : '', at = id ? a.selectionStart : 0; if (c._html !== html) { c._html = html; c.innerHTML = html; const n = id && $(id); if (n) { n.focus(); try { n.setSelectionRange(at, at); } catch (e) { /* not a text box */ } } } $('start').hidden = false; }, hide() { $('start').hidden = true; },
   box() { run++; const box = document.createElement('div'); box.id = 'game'; $('game').replaceWith(box); return box; },
   matchMap(name, homes, colors) { const m = MAPS[name].data; return Object.assign({}, m, { territories: m.territories.map(t => { const p = homes.indexOf(t.id); return Object.assign({}, t, { capital: p >= 0 }, p >= 0 ? { founder: p, flag: colors[p] } : {}); }) }); } };
