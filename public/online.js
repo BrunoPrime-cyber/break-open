@@ -14,6 +14,7 @@
       net.resume().then(had => { if (had && asked && net.code() !== asked) { net.room('leave').catch(() => {}); } if (had) { Online.on = true; if (!last) wait('Returning to your room…'); } else if (asked) door(); });
       document.addEventListener('input', e => { if (e.target.id === 'nm') { name = e.target.value.slice(0, 16); A.store.set(NAME, name); } if (e.target.id === 'cd') { e.target.value = code = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); } });
       document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'cd') join(); });
+      root.addEventListener('offline', () => { if (Online.on) banner('No connection. Trying again…'); });      // cleared when the line is back
     },
     click(go, b) {
       if (go === 'back' && Online.on && last && last.room.status === 'lobby') { lobby(last); return true; }

@@ -321,14 +321,14 @@
   }
   function bottomBar(book, o) {
     const mine = book.mine(), can = mine && book.legal && book.legal.buy, n = o.ready;
-    const ph = book.state.phase, at = !mine ? -1 : ph === 'fortify' ? 2 : ph === 'war' ? 1 : 0, names = ['Build and move', 'Attack', 'Fortify'];
-    const hint = book.over ? 'The match is over.' : !mine ? `${esc(book.name(READ.current(book.state)))} is playing.` : at === 0 ? (o.attacks ? 'Buy and move in any order. Then drag an army onto an enemy to attack.' : 'Buy troops, and move your army to the edge of your land. You attack from there.') : at === 1 ? (o.attacks ? 'Your armies can attack again and again. Press Fortify when you are done.' : 'No more attacks possible. Press Fortify.') : 'Move troops up to 2 lands to guard what you took. Each moves once.';
+    const ph = book.state.phase, at = !mine ? -1 : ph === 'fortify' ? 2 : ph === 'war' ? 1 : 0, names = ['Build and move', 'Attack', 'Fortify'], playing = READ.current(book.state) === book.me ? 'A bot ends your turn' : esc(book.name(READ.current(book.state))) + ' is playing';
+    const hint = book.over ? 'The match is over.' : !mine ? playing + '.' : at === 0 ? (o.attacks ? 'Buy and move in any order. Then drag an army onto an enemy to attack.' : 'Buy troops, and move your army to the edge of your land. You attack from there.') : at === 1 ? (o.attacks ? 'Your armies can attack again and again. Press Fortify when you are done.' : 'No more attacks possible. Press Fortify.') : 'Move troops up to 2 lands to guard what you took. Each moves once.';
     const main = at === 1 ? ['tofortify', 'Fortify', 'Stop attacking'] : ['end', 'End turn', at === 0 ? 'Without attacking' : n ? count(n, 'troop') + ' can move' : 'All done'];
     return `<div class="steps"><ol>${names.map((q, i) => `<li class="${i === at ? 'on' : i < at ? 'done' : ''}"${i === at ? ' aria-current="step"' : ''}><b>${i + 1}</b>${q}</li>`).join('')}</ol><p>${hint}</p></div>
       <button data-do="guide">${Icons.svg('guide', { size: 22 })}<span>Troops</span></button>
       <button data-do="zoom">${Icons.svg('map', { size: 22 })}<span>${o.zoomed ? 'Whole map' : 'Zoom in'}</span></button>
       <button data-do="buy" ${can && !book.buyClosed ? '' : 'disabled'}>${Icons.svg('buy', { size: 22 })}<span>Buy</span></button>
-      ${book.over ? `<button class="end" data-do="over" style="${book.vars(book.state.winner)}"><b>Match over</b><span>${book.state.winner === book.me ? 'You won' : esc(book.name(book.state.winner)) + ' won'}</span></button>` : `<button class="end" ${book.online && !mine ? 'disabled' : ''} data-do="${mine ? main[0] : 'hurry'}" style="${book.vars(READ.current(book.state))}"><b>${mine ? main[1] : book.online ? 'Wait' : 'Skip ahead'}</b><span>${mine ? main[2] : esc(book.name(READ.current(book.state))) + ' is playing'}</span></button>`}`;
+      ${book.over ? `<button class="end" data-do="over" style="${book.vars(book.state.winner)}"><b>Match over</b><span>${book.state.winner === book.me ? 'You won' : esc(book.name(book.state.winner)) + ' won'}</span></button>` : `<button class="end" ${book.online && !mine ? 'disabled' : ''} data-do="${mine ? main[0] : 'hurry'}" style="${book.vars(READ.current(book.state))}"><b>${mine ? main[1] : book.online ? 'Wait' : 'Skip ahead'}</b><span>${mine ? main[2] : playing}</span></button>`}`;
   }
 
   /* ================================================================== SHEETS (each returns html) */
@@ -632,12 +632,16 @@
       for (const f of b) if (f.defOwner === me) { ui.toast(`${ui.book.name(f.atkOwner)} ${f.kind === 'strike' ? 'bombarded' : 'attacked'} ${names(f.to)}. ${f.kind === 'strike' ? '' : f.winner === 'def' ? 'You held it.' : 'You lost it.'}`, { label: 'Watch', run: () => ui.battle(f) }); if (!hurry) await wait(900); }
       if (over(S)) { if (!over(before) && opts.onOver) opts.onOver(S); return; }
       if (cur(S) === me && cur(before) !== me && !b.some(f => f.defOwner === me)) ui.toast('Your turn');
-      if (m.game.botFinishing && !(msgBefore && msgBefore.game && msgBefore.game.botFinishing)) ui.toast('Time ran out. A bot finishes your turn.');
+      timeUp(m, msgBefore);
     }
     let msgBefore = first;
+    /* the message that says so carries no events, and an open sheet would hide the words */
+    const timeUp = (m, was) => { if (m.game.botFinishing && !(was && was.game && was.game.botFinishing)) { ui.close(); ui.toast('Time ran out. A bot finishes your turn.'); } };
     async function drain() { if (busy) return; busy = true; while (queue.length) { const m = queue.shift(); try { await play(m); } catch (e) { S = m.game.state; refresh(); } msgBefore = m; shown = m.v; } busy = false; const w = waiting; waiting = []; w.forEach(f => f()); }
     const settled = v => new Promise(ok => { const look = () => { if (shown >= v && !busy) ok(); else waiting.push(look); }; look(); setTimeout(ok, 12000); });
-    const send = async a => { if (sending) return false; sending = true; try { const r = await opts.send(a); await settled(r.v || 0); return true; } catch (e) { ui.toast(e.message); refresh(); return false; } finally { sending = false; } };
+    /* a dead line must not look like a dead button */
+    const send = async a => { if (sending) { if (sending === 'slow') ui.toast('Still waiting for the connection…'); return false; } sending = true; const slow = setTimeout(() => { sending = 'slow'; ui.toast('Waiting for the connection…'); }, 1500);
+      try { const r = await opts.send(a); clearTimeout(slow); await settled(r.v || 0); return true; } catch (e) { ui.toast(e.message); refresh(); return false; } finally { clearTimeout(slow); sending = false; } };
     const undo = () => send({ type: 'undo' }).then(ok => { if (ok) ui.toast('Taken back'); });
     const cb = {
       odds: (from, to, ids, kind) => { try { return Engine.forecast(W, { type: kind || 'attack', from, to, units: ids }, opts.samples || 400); } catch (e) { return 0; } },
@@ -652,7 +656,7 @@
       async toFortify() { await send({ type: 'fortify' }); }, async endTurn() { await send({ type: 'end' }); }
     };
     ui = mount(rootEl, Object.assign({}, opts, { me, cb, income: p => { const i = Engine.income(S, p); return i.gain || i; } })); refresh(); ui.state = () => S; ui.cb = cb;
-    ui.push = m => { if (!m.game) return; if (m.v <= shown) return; if (!(m.events || []).length && queue.length === 0 && !busy) { msgBefore = msg; msg = m; S = m.game.state; shown = m.v; refresh(); const w = waiting; waiting = []; w.forEach(f => f()); return; } queue.push(m); drain(); };
+    ui.push = m => { if (!m.game) return; if (m.v <= shown) return; if (!(m.events || []).length && queue.length === 0 && !busy) { msgBefore = msg; msg = m; S = m.game.state; shown = m.v; refresh(); timeUp(m, msgBefore); const w = waiting; waiting = []; w.forEach(f => f()); return; } queue.push(m); drain(); };
     ui.end = () => clearInterval(timer);
     ui.reset = () => { shown = -1; };     // after a lost line the next message counts, whatever its number
     return ui;
