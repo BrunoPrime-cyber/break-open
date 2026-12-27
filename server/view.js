@@ -2,7 +2,7 @@
 // What one player may know. Fields are allowed one by one: anything new in the engine stays on the server until it is added here.
 // Which troops are hidden is decided by engine.view; this file adds other players' resources, the events and the dice.
 
-const SHOWN = ['v', 'turn', 'player', 'phase', 'winner', 'reason', 'points', 'truces', 'powers'];
+const SHOWN = ['v', 'turn', 'player', 'phase', 'winner', 'reason', 'points', 'truces', 'story', 'powers'];
 const HANDLED = ['players', 'territories', 'opening', 'buildAt', 'data', 'rng', 'seed', 'nextId']; // treated below, or never sent
 const EVENT = ['type', 'player', 'turn', 'phase', 'at', 'from', 'to', 'troop', 'unit', 'troops', 'kind', 'enemy', 'terrain', 'attackers', 'defenders', 'winner', 'outcome',
   'round', 'hits', 'burned', 'heals', 'healed', 'by', 'hp', 'rank', 'name', 'side', 'reason', 'capital', 'continent', 'points', 'left', 'power', 'need'];

@@ -363,9 +363,9 @@
     constructor(state) {
       this.D = prep(state.data); this.T = this.D.T;
       this.s = Object.assign({}, state, { territories: Object.assign({}, state.territories), players: state.players.slice(), opening: null });
-      this.events = []; this.own = new Set(); this.roll = stream(state.rng);
+      this.events = []; this.was = state; this.own = new Set(); this.roll = stream(state.rng);
     }
-    done() { this.s.rng = this.roll.state(); return { state: this.s, events: this.events }; }
+    done() { record(this); this.s.rng = this.roll.state(); return { state: this.s, events: this.events }; }
     terr(at) { return this.s.territories[at]; }
     touch(at) {
       if (!this.own.has(at)) { const t = this.s.territories[at]; this.s.territories[at] = { owner: t.owner, troops: t.troops.slice() }; this.own.add(at); }
@@ -565,6 +565,9 @@
     if (!Number.isInteger(q) || q < 0 || q >= s.players.length || q === s.player) g.no('unknown', {}, 'Choose another player.');
     return { p: s.player, q, no: (code, msg, n) => g.no('truce.' + code, n == null ? { player: s.players[q].name } : { player: s.players[q].name, n }, msg) };
   }
+  // What breaking a truce costs, and what of that this player does not have. The whole price must be in hand, or spending first would make it free.
+  const breakPrice = (D) => Object.fromEntries(D.resources.map((k) => [k, D.rules.trucePrice]));
+  const breakLack = (s, D, p) => { const o = {}; for (const k of D.resources) { const n = D.rules.trucePrice - (s.players[p].res[k] || 0); if (n > 0) o[k] = n; } return o; };
   function answered(g, a) {
     const { p, q, no } = rival(g, a);
     if (!offerOf(g.s, q, p)) no('noOffer', `${g.s.players[q].name} has no open offer for you.`);
@@ -649,6 +652,118 @@
     return out;
   }
 
+  // ───────────────────────── the story of a match ─────────────────────────
+  // state.story: small totals for the end of the match, and the news of the last round for "while you waited". It is written only here,
+  // once for each action, from its events. No rule and no bot reads it, so it cannot change play. Never changed in place.
+  //   since: the round the counting began, late: true if that was in the middle (a match saved by an older version)
+  //   of: one entry per player { caps, won, lost, top }   capitals taken, battles won (attacking or defending; bombing is not a battle),
+  //       troops lost, and the troop that destroyed the most: { id, unit, kills, fell: the round it was lost }
+  //   kills: { troop: how many it destroyed }, for troops that still stand
+  //   lands: lands of each player when the counting began, then after every round, and at the end
+  //   caps: [[round, who took it, from whom, where]]
+  //   log: [{ t: round, p: who, by: whose turn it was, if not theirs, k: take | hold | shell | power | out | truce, ... }], no older than anybody's last turn; only what every player may know
+  const newStory = (n, since, late) => Object.assign({ since, of: Array.from({ length: n }, () => ({ caps: 0, won: 0, lost: 0, top: null })), kills: {}, lands: [], caps: [], log: [] }, late ? { late: true } : {});
+  const when = (x, n) => x.t * n + (x.by == null ? x.p : x.by);      // turns in order
+  const TOLD = new Set(['battle', 'round', 'death', 'capture', 'elimination', 'truce', 'turn', 'win', 'power']);
+  function record(g) {
+    const { s, D } = g;
+    if (!g.events.some((e) => TOLD.has(e.type))) return;
+    const n = s.players.length, old = s.story || newStory(n, s.turn, true), kills = Object.assign({}, old.kills), of = old.of.map((x) => Object.assign({}, x));
+    const st = s.story = Object.assign({}, old, { of, kills, lands: old.lands.slice(), caps: old.caps.slice(), log: old.log.slice() });
+    const count = () => { const c = new Array(n).fill(0); for (const t of D.ts) { const o = g.terr(t.id).owner; if (o != null) c[o]++; } st.lands.push(c); };
+    let now = { t: g.was.turn, p: g.was.player };
+    const log = (p, k, more) => { const x = Object.assign({ t: now.t, p, k }, p === now.p ? {} : { by: now.p }, more); st.log.push(x); return x; };
+    if (!old.lands.length && old.late) count();
+    let who = {}, line = null, taken = null;            // the battle that is being told: who its troops belong to, and its line in the log
+    for (const e of g.events) switch (e.type) {
+      case 'battle': {
+        who = {}; line = null;
+        for (const [list, p] of [[e.attackers, e.player], [e.defenders, e.enemy]]) for (const t of list) who[t.id] = { p, unit: t.unit };
+        const shell = e.kind === 'strike', best = e.winner === 'atk' ? e.player : e.enemy;
+        if (!shell && best != null) of[best].won++;
+        if (e.enemy != null && (shell || e.winner === 'def')) line = log(e.player, shell ? 'shell' : 'hold', { at: e.to, e: e.enemy, n: 0 });
+        break;
+      }
+      case 'round': for (const h of e.hits || []) if (h.dead && who[h.by] && who[h.by].p != null) {
+        const { p, unit } = who[h.by], k = kills[h.by] = (kills[h.by] || 0) + 1;
+        if (!of[p].top || k > of[p].top.kills) of[p].top = { id: h.by, unit, kills: k };
+      } break;
+      case 'power': who = {}; line = log(e.player, 'power', Object.assign({ w: e.power, n: 0 }, e.at ? { at: e.at } : {}, e.enemy == null ? {} : { e: e.enemy })); break;      // w: which commander power, n: whom it destroyed
+      case 'death':
+        delete kills[e.troop];
+        if (e.player == null) break;
+        of[e.player].lost++;
+        if (line && line.e === e.player && line.at === e.at) line.n++;
+        if (of[e.player].top && of[e.player].top.id === e.troop) of[e.player].top = Object.assign({}, of[e.player].top, { fell: s.turn });
+        break;
+      case 'capture':
+        taken = e.at; log(e.player, 'take', Object.assign({ at: e.at, e: e.enemy }, e.capital ? { cap: 1 } : {}));
+        if (e.capital) { of[e.player].caps++; st.caps.push([s.turn, e.player, e.enemy, e.at]); }
+        break;
+      case 'elimination': log(e.by, 'out', { e: e.player, at: taken }); break;
+      case 'truce': if (e.kind === 'accept' || e.kind === 'broken' || e.kind === 'over') log(e.player, 'truce', Object.assign({ w: e.kind, e: e.enemy }, e.left ? { left: e.left } : {}, e.reason ? { r: e.reason } : {})); break;
+      case 'turn': {                      // a new turn: forget what everybody has had the chance to hear
+        now = { t: e.turn, p: e.player };
+        st.log = st.log.filter((x) => when(x, n) > (e.turn - 1) * n + e.player);
+        if (st.lands.length < e.turn - st.since + 1) count();
+        break;
+      }
+      case 'win': count(); break;
+    }
+  }
+
+  // For the player whose turn it is: what happened since their last one, most important first. [{ k, p: who did it, at: [lands], me: true if it touches this player, ... }]
+  //   lost (home: true if it is a capital, now: who holds it)   broken (a truce with this player)   held, shell (by: [players], n times, dead: own troops lost)
+  //   power (w: which one, e: whom it hit, if anybody, dead: how many of them)   capital (e: from whom)   out (e: who)   grew (n more lands, has)   truce (e, w: accept | broken | over, left, r)
+  function recap(state, me) {
+    const st = state.story, n = state.players.length, out = [];
+    if (!st || state.phase === 'over' || state.player !== me) return out;
+    const D = prep(state.data), last = (state.turn - 1) * n + me, news = st.log.filter((x) => { const at = when(x, n); return at > last && (at < last + n || x.r === 'time'); });      // a truce runs out as the turn starts
+    const owner = (id) => state.territories[id].owner, uniq = (list) => [...new Set(list)], cap = (id) => D.ts[D.at[id]].capital;
+    const gone = news.filter((x) => x.k === 'take' && x.e === me && owner(x.at) !== me);
+    for (const p of uniq(gone.map((x) => x.p))) {
+      const all = gone.filter((x) => x.p === p).map((x) => x.at), home = all.filter(cap), rest = all.filter((id) => !cap(id));
+      for (const id of home) out.push({ k: 'lost', rank: 0, me: true, home: true, p, at: [id], now: owner(id) });
+      if (rest.length) out.push({ k: 'lost', rank: 1 - rest.length / 100, me: true, p, at: rest, now: owner(rest[0]) });
+    }
+    const mine = (x) => x.p === me || x.e === me;
+    for (const x of news) if (x.k === 'truce' && mine(x) && x.w === 'broken') out.push({ k: 'broken', rank: 2, me: true, p: x.p, at: [] });
+    const holds = news.filter((x) => x.k === 'hold' && x.e === me && owner(x.at) === me), shells = news.filter((x) => x.k === 'shell' && x.e === me && owner(x.at) === me), dead = (list) => list.reduce((a, x) => a + x.n, 0);
+    if (holds.length) out.push({ k: 'held', rank: 3, me: true, by: uniq(holds.map((x) => x.p)), at: uniq(holds.map((x) => x.at)), n: holds.length, dead: dead(holds) });
+    if (shells.length) out.push({ k: 'shell', rank: 4, me: true, by: uniq(shells.map((x) => x.p)), at: uniq(shells.map((x) => x.at)), n: shells.length, dead: dead(shells) });
+    for (const x of news) if (x.k === 'power' && x.p !== me) out.push(Object.assign({ k: 'power', rank: x.e === me ? 2.5 : 4.5, p: x.p, w: x.w, at: x.at ? [x.at] : [] }, x.e == null ? {} : { e: x.e, dead: x.n }, x.e === me ? { me: true } : {}));
+    const caps = {};
+    for (const x of news) if (x.k === 'take' && x.cap && !gone.some((y) => y.at === x.at)) caps[x.at] = caps[x.at] ? { p: x.p, e: caps[x.at].e } : { p: x.p, e: x.e };      // only from whom to whom in the end
+    for (const id in caps) if (caps[id].e != null && caps[id].p !== caps[id].e) out.push({ k: 'capital', rank: 5, p: caps[id].p, e: caps[id].e, at: [id] });
+    for (const x of news) if (x.k === 'out') out.push({ k: 'out', rank: 6, p: x.p, e: x.e, at: x.at ? [x.at] : [] });
+    const grew = state.players.map((_, p) => ({ p, n: news.reduce((a, x) => a + (x.k !== 'take' ? 0 : (x.p === p) - (x.e === p)), 0) })).filter((x) => x.p !== me && x.n > 1).sort((a, b) => b.n - a.n)[0];
+    if (grew) out.push({ k: 'grew', rank: 8, p: grew.p, n: grew.n, has: D.ts.filter((t) => owner(t.id) === grew.p).length, at: uniq(news.filter((x) => x.k === 'take' && x.p === grew.p && owner(x.at) === grew.p).map((x) => x.at)) });
+    for (const x of news) if (x.k === 'truce' && x.r !== 'out' && !(x.w === 'broken' && mine(x)) && (mine(x) || x.w !== 'over')) out.push(Object.assign({ k: 'truce', rank: mine(x) ? 7 : 9, p: x.p, e: x.e, w: x.w, at: [] }, mine(x) ? { me: true } : {}, x.left ? { left: x.left } : {}, x.r ? { r: x.r } : {}));
+    return out.sort((a, b) => a.rank - b.rank);
+  }
+
+  // The end of the match: { winner, how: capitals | last | points, round, points, second: the best of the others, tie: what decided between equal points, story,
+  //   lead: the round after which nobody ever had as much land as the winner, or null,
+  //   turning: the capital that decided it { round, at, from: who lost it }: the first one the winner took and kept while in that lead, or else the last one. Null without one }
+  function ending(state) {
+    if (state.phase !== 'over') return null;
+    const D = prep(state.data), w = state.winner, st = state.story || null, points = state.points || pointsOf(state, D), out = { winner: w, how: state.reason, round: state.turn, points, story: st, turning: null, lead: null, tie: '' };
+    const next = points.map((v, p) => [v, p]).filter((x) => x[1] !== w).sort((a, b) => b[0] - a[0])[0];
+    out.second = next[1];
+    if (points[w] === next[0]) {          // the same order as winOnPoints
+      const a = holdings(state, D, w), b = holdings(state, D, out.second), army = (h) => h.lands.reduce((n, t) => n + state.territories[t.id].troops.reduce((m, x) => m + unitOf(D.T, x).value, 0), 0);
+      out.tie = a.capitals.length !== b.capitals.length ? 'capitals' : a.lands.length !== b.lands.length ? 'land' : army(a) !== army(b) ? 'army' : 'seat';
+    }
+    if (!st || !st.lands.length) return out;
+    let first = st.lands.length;          // from this count on, to the end, nobody had as much land as the winner
+    while (first > 0 && st.lands[first - 1].every((v, p) => p === w || v < st.lands[first - 1][w])) first--;
+    if (first < st.lands.length) out.lead = st.since + first - 1;      // the count at place i is taken after round since + i - 1
+    const kept = st.caps.filter(([, p, , at], i) => p === w && state.territories[at].owner === w && !st.caps.slice(i + 1).some((x) => x[3] === at));
+    const pick = kept.find(([t]) => out.lead != null && t >= out.lead) || kept[kept.length - 1];
+    if (pick) out.turning = { round: pick[0], from: pick[2], at: pick[3] };
+    return out;
+  }
+
   // ───────────────────────── starting a game ─────────────────────────
   // board (optional) sets every territory by hand instead of dealing: { id: { owner, troops: ["INF" or {unit, hp, xp}] } }
   // The events of the first turn start are in state.opening until the first action.
@@ -666,6 +781,7 @@
       v: 1, data, seed, rng: hash(seed), nextId: 1, turn: 1, player: 0, phase: 'buy', buildAt: null,
       players: players.map((p) => ({ name: p.name, color: p.color, bot: p.bot, res: Object.assign({}, res), alive: true })),
       territories: Object.fromEntries(D.ts.map((t) => [t.id, { owner: null, troops: [] }])), winner: null, reason: null, points: null, opening: null,
+      story: newStory(players.length, 1),
     });
     const landTroops = set.landTroops || rules.startTroops || [], neutral = set.neutralTroops || landTroops;
     const deal = board || dealLand(g, players.length, set.territoriesEach == null ? 3 : set.territoriesEach,
@@ -780,7 +896,7 @@
     if (step !== 'over' && D.rules.truceRounds > 0) state.players.forEach((_, q) => {
       if (q === p || !state.players[q].alive) return;
       if (offerOf(state, q, p)) out.truces.answer.push(q);
-      else if (pactOf(state, p, q)) { if (step !== 'fortify') out.truces.end.push(q); }
+      else if (pactOf(state, p, q)) { if (step !== 'fortify' && !sum(breakLack(state, D, p))) out.truces.end.push(q); }
       else if (step === 'buy' && !offerOf(state, p, q) && !truceBar(state, D, p, q)) out.truces.offer.push(q);
     });
     if (step !== 'over' && D.rules.powerFrom > 0 && state.turn >= D.rules.powerFrom && !(state.powers && state.powers[p])) out.powers = powersNow(state);
@@ -1040,10 +1156,13 @@
       tellTruce(g, 'refuse', p, q);
     },
     truceBreak(g, a) {
-      const { s, D } = g, { p, q, no } = rival(g, a), pact = pactOf(s, p, q), paid = {};
+      const { s, D } = g, { p, q, no } = rival(g, a), pact = pactOf(s, p, q), paid = breakPrice(D), lack = breakLack(s, D, p);
       if (!pact) no('none', `You have no truce with ${s.players[q].name}.`);
       if (s.phase === 'fortify') no('late', 'Your attacks are over this turn. You can break the truce on your next turn.');
-      for (const k of D.resources) { const n = Math.min(D.rules.trucePrice, s.players[p].res[k] || 0); if (n > 0) paid[k] = n; }
+      if (sum(lack)) {
+        const missing = Object.keys(lack).map((k) => `${lack[k]} ${k}`).join(', ');
+        g.no('truce.price', { n: D.rules.trucePrice, missing }, `Breaking a truce costs ${D.rules.trucePrice} of each resource. You are missing ${missing}.`);
+      }
       g.pay(p, paid, -1); g.pay(q, paid, 1);
       setTruces(g, { pacts: s.truces.pacts.filter((x) => x !== pact), broke: Object.assign({}, s.truces.broke, { [p]: s.turn }) });
       tellTruce(g, 'broken', p, q, { paid });
@@ -1101,6 +1220,7 @@
 
   return {
     newGame, legal, apply, fight, odds, unsupported,
+    recap, ending,
     check, forecast, view, reseed, replay, rng, specials: SPECIALS,
     income: (state, player) => incomeOf(state, prep(state.data), player),
     points: (state) => pointsOf(state, prep(state.data)),

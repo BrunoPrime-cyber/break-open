@@ -35,6 +35,7 @@
   "err.truce.theirs": "{player} has offered you a truce. Answer that one.",
   "err.truce.noOffer": "{player} has no open offer for you.",
   "err.truce.none": "You have no truce with {player}.",
+  "err.truce.price": "Breaking a truce costs {n} of each resource. You are missing {missing}.",
   "err.truce.late": "Your attacks are over this turn. You can break the truce on your next turn.",
   "err.power.off": "There are no powers in this match.",
   "err.power.early": "You can use a power from round {n}.",
