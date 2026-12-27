@@ -6,7 +6,7 @@
   "main": "server/app.js",
   "scripts": {
     "start": "node server/app.js",
-    "test": "node test.js"
+    "test": "node test.js && node test-new.js"
   },
   "engines": {
     "node": ">=20"

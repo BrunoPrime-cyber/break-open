@@ -16,6 +16,8 @@ const COLORS = ['#1F55A5', '#C2402A', '#E3AE2B', '#B77BB0', '#33393D'];     // t
 const BOT_NAMES = ['Osk', 'Verra', 'Dunmore', 'Ilse', 'Tarn'];
 const FILES = { '/': 'index.html', '/index.html': 'index.html' };
 for (const f of ['style.css', 'data.js', 'icons.js', 'engine.js', 'bots.js', 'sound.js', 'feel.js', 'ui.js', 'client-net.js', 'online.js']) FILES['/' + f] = f;
+for (const f of ['index.html', 'style.css', 'engine.js', 'game.js']) FILES['/new/' + f] = 'new/' + f;     // the version where everyone plays at the same time
+FILES['/new/'] = 'new/index.html';
 const RESOURCES = ['food', 'steel', 'oil', 'money'];
 const MAX_BODY = 4 * 1024;
 const MAX_SAVE = 128 * 1024;
@@ -817,7 +819,9 @@ function createApp(opts = {}) {
       const url = new URL(req.url, 'http://x');
       if (prefix && url.pathname === prefix) { res.writeHead(302, { Location: `${prefix}/${url.search}` }); return res.end(); }
       url.pathname = url.pathname.slice(prefix.length) || '/';
-      if (url.pathname.startsWith('/api/')) await api(req, res, url);
+      if (url.pathname === '/new') { res.writeHead(302, { Location: `${prefix}/new/${url.search}` }); return res.end(); }
+      if (url.pathname.startsWith('/new/api/')) await rush.handle(req, res, url);
+      else if (url.pathname.startsWith('/api/')) await api(req, res, url);
       else if (req.method === 'GET' || req.method === 'HEAD') page(req, res, url.pathname);
       else throw new Refused('badMessage', 404);
     } catch (e) {
@@ -827,18 +831,20 @@ function createApp(opts = {}) {
       reply(res, r.status, { error: r.message, code: r.code, params: r.params });
     }
   }
+  const rush = require('./rush.js').createRush(data.realm, opts.rush);
   const server = http.createServer({ headersTimeout: 10e3, requestTimeout: 15e3, keepAliveTimeout: 120e3 }, // longer than the host's front door keeps a line, or it meets closed ones and answers 502
     (req, res) => handle(req, res));
   server.maxConnections = set.maxStreams;
 
   return {
-    server, handle, rooms, dataId, engine, data,
+    server, handle, rooms, rushRooms: rush.rooms, dataId, engine, data,
     start: (port, host = '0.0.0.0') => new Promise((ok, bad) => {
       server.once('error', bad);
       server.listen(port, host, () => ok(server.address().port));
     }),
     stop: () => new Promise((ok) => {
       closing = true;
+      rush.stop();
       clearInterval(ping);
       clearInterval(sweep);
       for (const r of [...rooms.values()]) closeRoom(r, 'restarting');
