@@ -1,4 +1,4 @@
-# Awasim: War of Capitals
+# Break Open: War of Capitals
 
 A turn-based war game for phones. Every player has one capital; take them all to win. Play alone against bots, or online with friends: one person creates a room and shares the 4-letter code.
 

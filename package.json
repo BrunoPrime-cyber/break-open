@@ -1,7 +1,7 @@
 {
-  "name": "awasim",
+  "name": "break-open",
   "version": "1.0.0",
-  "description": "Awasim: War of Capitals. A turn-based war game for phones, alone against bots or online with friends.",
+  "description": "Break Open: War of Capitals. A turn-based war game for phones, alone against bots or online with friends.",
   "private": true,
   "main": "server/app.js",
   "scripts": {

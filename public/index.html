@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Awasim: War of Capitals</title>
+<title>Break Open: War of Capitals</title>
 <meta name="claude:search" content="A turn-based war strategy game for phones, played against computer rivals on a map of territories. You collect food, steel, oil and money, buy six kinds of troops with different abilities, move armies, fight dice battles in chains, reinforce what you took, and win by taking every rival capital. Painted map-table look with troop blocks. Similar in genre to classic world-conquest board games.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
@@ -53,7 +53,7 @@ html,body{margin:0;height:100%;background:#3F616B;overflow:hidden;overscroll-beh
 <div class="net" id="net" role="status" hidden></div>
 <div class="app war" id="start" style="position:fixed">
   <div class="bg" id="bg"></div>
-  <header class="name"><h1>Awasim</h1><p>War of Capitals</p></header>
+  <header class="name"><h1>Break Open</h1><p>War of Capitals</p></header>
   <section class="card" id="card"></section>
 </div>
 <script src="data.js"></script>
@@ -67,7 +67,7 @@ html,body{margin:0;height:100%;background:#3F616B;overflow:hidden;overscroll-beh
 <script src="online.js"></script>
 <script>
 {
-const $ = id => document.getElementById(id), KEY = 'awasim.match.2', PREF = 'awasim.setup.1';
+const $ = id => document.getElementById(id), KEY = 'breakopen.match.2', PREF = 'breakopen.setup.1';
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode: plays on, but is not remembered */ } }, del(k) { try { localStorage.removeItem(k); } catch (e) { /* nothing to remove */ } } };
 const NAMES = ['You', 'Osk', 'Verra', 'Dunmore', 'Ilse'], STYLES = ['raider', 'builder', 'capital', 'opportunist'];
 const MAPS = { realm: { data: DATA.realm, name: 'Six Realms', note: 'Fits your screen' }, world: { data: DATA.world, name: 'The World', note: 'Wider, needs zoom' } };

@@ -3,14 +3,14 @@
 (function (root) {
   'use strict';
   const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const NAME = 'awasim.name', base = location.pathname.replace(/\/[^/]*$/, ''), asked = (new URLSearchParams(location.search).get('r') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+  const NAME = 'breakopen.name', base = location.pathname.replace(/\/[^/]*$/, ''), asked = (new URLSearchParams(location.search).get('r') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
   let A, net, last = null, ui = null, matchNo = -1, busy = false, note = '', code = asked, name = '', over = null, seatsBefore = null, copied = false;
   const linkTo = c => `${location.origin}${location.pathname}?r=${c}`;
   const Online = {
     on: false,
     boot() {
       A = root.App; name = A.store.get(NAME) || '';
-      net = root.Net.create({ url: base, slot: 'awasim.seat', onView: seen, onStatus: status, onUpdate: () => location.reload() });
+      net = root.Net.create({ url: base, slot: 'breakopen.seat', onView: seen, onStatus: status, onUpdate: () => location.reload() });
       net.resume().then(had => { if (had && asked && net.code() !== asked) { net.room('leave').catch(() => {}); } if (had) { Online.on = true; if (!last) wait('Returning to your room…'); } else if (asked) door(); });
       document.addEventListener('input', e => { if (e.target.id === 'nm') { name = e.target.value.slice(0, 16); A.store.set(NAME, name); } if (e.target.id === 'cd') { e.target.value = code = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); } });
       document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'cd') join(); });
@@ -43,8 +43,8 @@
   const set = (key, v) => room('settings', { settings: { [key]: /^\d+$/.test(v) ? +v : v } });
   function leave() { net.room('leave').catch(() => {}); setTimeout(() => { if (Online.on) gone(''); }, 1500); if (!last) gone(''); }
   async function share() {
-    const url = linkTo(last.room.code), text = `Play Awasim with me. Room ${last.room.code}`;
-    try { if (navigator.share) { await navigator.share({ title: 'Awasim', text, url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+    const url = linkTo(last.room.code), text = `Play Break Open with me. Room ${last.room.code}`;
+    try { if (navigator.share) { await navigator.share({ title: 'Break Open', text, url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(url); copied = true; } catch (e) { copied = false; note = url; } lobby(last); setTimeout(() => { copied = false; if (last && last.room.status === 'lobby') lobby(last); }, 2500);
   }
 

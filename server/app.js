@@ -1,5 +1,5 @@
 'use strict';
-// Awasim online. Without dependencies: static page, JSON messages in, one event stream out per phone.
+// Break Open online. Without dependencies: static page, JSON messages in, one event stream out per phone.
 // Run it with: node server/app.js
 // It is the only place that runs the engine on the true state. Turns live in turns.js, secrecy in view.js.
 const http = require('http');
@@ -46,7 +46,7 @@ function loadGame() {
 // The key that seals saves. Set SAVE_KEY on a host whose disk is wiped (Render); elsewhere a file next to the server does.
 function saveKey() {
   if (process.env.SAVE_KEY) return process.env.SAVE_KEY;
-  if (process.env.RENDER_SERVICE_ID) return `awasim/${process.env.RENDER_SERVICE_ID}`; // stays the same across restarts; set SAVE_KEY for a real secret
+  if (process.env.RENDER_SERVICE_ID) return `break-open/${process.env.RENDER_SERVICE_ID}`; // stays the same across restarts; set SAVE_KEY for a real secret
   const file = path.join(__dirname, 'save.key');
   try {
     return fs.readFileSync(file, 'utf8');
@@ -744,7 +744,7 @@ function createApp(opts = {}) {
     return packed.get(k);
   }
 
-  // `prefix` is the path this game lives under in another server, such as "/awasim"; "" when it runs alone.
+  // `prefix` is the path this game lives under in another server, such as "/game"; "" when it runs alone.
   async function handle(req, res, prefix = '') {
     try {
       const url = new URL(req.url, 'http://x');
