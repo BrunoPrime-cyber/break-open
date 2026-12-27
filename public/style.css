@@ -55,7 +55,7 @@
 .land.capital .band{stroke-width:calc(var(--band,10px)*3)}
 .badge .hit,.chip .hit{fill:transparent}
 /* on your turn: a white frame for those who can still go, faint for those who cannot */
-.badge.grab{cursor:grab}.badge.grab .plate{stroke:#fff;stroke-width:3px;paint-order:stroke}.badge.rest{opacity:.62}
+.badge.grab{cursor:grab}.badge.grab .plate{stroke:#fff;stroke-width:3px;paint-order:stroke}.badge.rest{opacity:.68}
 .orders{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .a-case{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round}.a-case.hd{fill:var(--ink)}
 .a-line{fill:none;stroke:var(--ac);stroke-linecap:round}.a-head{fill:var(--ac)}
