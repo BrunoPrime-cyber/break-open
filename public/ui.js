@@ -355,7 +355,9 @@
     if (T.length === 1) return 'One troop must always stay on each land.' + (ph === 'buy' ? ' Buy or move more here to go on from it.' : ' This one cannot leave.');
     if (T.every(q => q.acted)) return ph === 'war' ? 'These troops are done for this turn.' : ph === 'buy' ? 'These troops have moved, and no enemy is next to them.' : 'These troops have moved. Each moves once.';
     if (ph === 'fortify') return 'No other land of yours is in reach with room.';
-    return !book.map.territories.some(t => nextTo(book, id, t.id) && book.land(t.id).owner !== book.me) ? 'No enemy is next to this land.' : T.some(q => thirsty(book, q)) ? 'No oil left. Tanks and Aircraft cannot attack without it.' : 'These troops cannot attack the lands next to them.';
+    const by = book.map.territories.filter(t => nextTo(book, id, t.id) && book.land(t.id).owner !== book.me).map(t => book.land(t.id).owner), held = by.find(q => pactWith(book, q));
+    if (by.length && by.every(q => pactWith(book, q))) return `You have a truce with ${book.name(held)}, so there is nobody to attack from here.`;
+    return !by.length ? 'No enemy is next to this land.' : T.some(q => thirsty(book, q)) ? 'No oil left. Tanks and Aircraft cannot attack without it.' : 'These troops cannot attack the lands next to them.';
   }
 
   function territorySheet(book, id, ui) {
@@ -373,7 +375,7 @@
       go = sec('Attack', to('attack').map(x => [x, ui.odds(id, x, book.crew(id, x, 'attack'))]).sort((a, b) => b[1] - a[1]).map(([x, v]) => btn(id, x, 'attack', `<b>${pct(v)}</b>`, esc(book.lands[x].name))))
         + sec('Bombard from here', to('strike').map(x => btn(id, x, 'strike', Icons.svg('strike', { size: 18 }), `${esc(book.lands[x].name)}, ${guns(id, x)}`)))
         + sec('Move to', to('move').map(x => { const full = !book.crew(id, x, 'move').length; return btn(id, x, 'move', Icons.svg('move', { size: 18 }), esc(book.lands[x].name) + (full ? ', full' : ''), full); }));
-    } else if (mine) { const w = idle(book, id); go = w && `<p class="quiet">${w}</p>`;
+    } else if (mine) { const w = idle(book, id); go = w && `<p class="quiet">${esc(w)}</p>`;
     } else if (book.mine()) {
       const src = book.map.territories.filter(q => (book.targets(q.id)[id] || {}).attack), far = book.map.territories.filter(q => (book.targets(q.id)[id] || {}).strike);
       const shells = far.length ? `<h3>Bombard it from</h3><div class="gos">${far.map(q => btn(q.id, id, 'strike', Icons.svg('strike', { size: 18 }), `${esc(q.name)}, ${guns(q.id, id)}`)).join('')}</div>` : '';
