@@ -219,53 +219,56 @@
 .battle>header span{display:flex;gap:6px;align-items:center;font-size:14px}
 .side{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:8px 12px}
 .side.atk{justify-content:flex-start;padding-top:12px}.side.def{justify-content:flex-end;padding-bottom:12px}
-.side h3{display:flex;gap:6px;align-items:center;font-size:14px}
+.side h3{display:flex;gap:6px;align-items:center;justify-content:center;font-size:14px}
 .side.atk h3{order:2}
-.ranks{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;justify-content:center}
-.ranks.k1{grid-template-columns:minmax(0,124px)}.ranks.k2,.ranks.k4{grid-template-columns:repeat(2,minmax(0,124px))}
-.side h3{justify-content:center}
-.bt{position:relative;background:var(--pc);color:var(--pi);border-radius:4px;box-shadow:0 5px 0 var(--pd);display:grid;justify-items:center;align-content:center;gap:3px;height:102px;padding:4px;transition:opacity .2s,transform .2s}
-.bt .art{transition:transform .16s cubic-bezier(.2,.8,.3,1)}.dice .bt .art{transform:translateX(-28px)}
+.row{display:flex;justify-content:center;gap:9px}
+.bt{flex:0 1 126px;min-width:0;position:relative;background:var(--pc);color:var(--pi);border-radius:4px;box-shadow:0 5px 0 var(--pd);display:grid;justify-items:center;align-content:center;gap:2px;height:104px;padding:4px;transition:opacity .2s,transform .2s}
+.bt .art{transition:transform .14s cubic-bezier(.2,.8,.3,1)}.bt.fires .art{transform:translateX(-26px)}
+.arm{position:absolute;left:5px;bottom:5px;display:flex;gap:2px}
+/* few troops: there is room to draw them larger */
+.r1 .bt{height:128px;gap:4px}.bt .art .ic{width:50px;height:50px}.r1 .bt .art .ic{width:66px;height:66px}
+/* sandbags along the edge that faces the enemy */
+.bags{position:absolute;left:3px;right:3px;top:-5px;height:9px;border-radius:4px;background:repeating-linear-gradient(90deg,#E9E2C6 0 17px,var(--ink) 17px 19px);border:2px solid var(--ink)}.side.def .bags{top:auto;bottom:-9px}
 .bt .nm{font-size:13px;line-height:1.05;text-align:center}
 .bt .pips i{border-color:var(--pi)}.bt .pips i.on{background:var(--pi)}
 .bt .rk{position:absolute;left:5px;top:5px}
-.bt.dead{background:var(--pd);color:#fff;opacity:.62;transform:rotate(-4deg) translateY(3px);box-shadow:none}.bt.dead .pips{opacity:.5}.bt.up{outline:3px solid #fff;outline-offset:-3px}
-.bt.dead::after{content:'';position:absolute;inset:8px;background:linear-gradient(to top right,transparent calc(50% - 2px),#fff calc(50% - 2px),#fff calc(50% + 2px),transparent calc(50% + 2px))}
+.bt.dead{background:#3A444A;color:#fff;opacity:.55;transform:rotate(-5deg) scale(.9);box-shadow:none}.bt.dead .pips,.bt.dead .bags,.bt.dead .arm{visibility:hidden}.bt.up{outline:3px solid #fff;outline-offset:-3px}
+.bt.dead::after{content:'';position:absolute;inset:0;background:linear-gradient(to top right,transparent calc(50% - 2px),#fff calc(50% - 2px),#fff calc(50% + 2px),transparent calc(50% + 2px))}
 .roll{position:absolute;right:4px;top:7px;display:grid;justify-items:center}
-.dead .roll{opacity:.75}
 .roll em{font-style:normal;font-size:13px;line-height:1.1;background:#fff;color:var(--ink);padding:0 3px;border-radius:2px;margin-top:3px;white-space:nowrap}
 .die-face{fill:#fff;stroke:var(--ink);stroke-width:1.6}.die-pip{fill:var(--ink)}
 .die.yes .die-face{fill:var(--ink)}.die.yes .die-pip{fill:#fff}
-.mid{background:var(--film);border:2px solid var(--ink);border-width:2px 0;flex:none;min-height:116px;text-align:center;padding-bottom:10px}
-.front2{height:14px;background:var(--dc);margin-bottom:9px}
-.front2 i{display:block;height:100%;width:var(--w,50%);background:var(--ac);border-right:4px solid #fff;transition:width .3s}
+.mid{background:var(--film);border:2px solid var(--ink);border-width:2px 0;flex:none;min-height:112px;text-align:center;padding-bottom:7px;position:relative;z-index:1}
+.front2{height:14px;background:var(--dc);margin-bottom:5px;overflow:hidden}
+.front2 i{display:block;height:100%;width:100%;background:var(--ac);border-right:4px solid #fff;transform:translateX(calc(var(--w,50%) - 100%));transition:transform .3s}
 .rd{font-weight:800;font-size:17px;line-height:1.2}
-.ln{font-size:15px;padding:4px 16px 0;min-height:44px}
+.ln{font-size:15px;line-height:1.25;padding:2px 12px;min-height:23px}
 .ln span{display:block;color:var(--soft);font-size:14px;margin-top:3px}
+.ln .duo{display:flex;justify-content:center;align-items:center;gap:8px;margin:2px 0 4px;color:var(--ink)}.ln .duo .block{display:grid}.duo .ic{margin:0}
 .over .rd{font-size:26px;line-height:1.1;margin:2px 10px 4px}
+/* what flies between the two sides */
+.fx{position:absolute;inset:0;z-index:2;overflow:hidden;pointer-events:none}
+.fx i{position:absolute;left:0;top:0;display:grid;place-items:center}
+.fx svg{display:block;width:100%;height:100%}
+.fx .lit path{stroke:#fff;stroke-width:1.7;paint-order:stroke;stroke-linejoin:round}
+.fx u{display:block;width:100%;height:100%;border-radius:3px;background:#fff;box-shadow:0 0 0 1px rgba(22,36,43,.55)}
+.fx b{padding:0 7px;border-radius:4px;background:#fff;border:2px solid var(--ink);font-size:15px;line-height:21px;white-space:nowrap}.fx b.out{background:var(--ink);color:#fff}
 .battle>footer{display:flex;gap:10px;padding:12px 14px calc(18px + var(--sab));flex:none}
 .battle>footer .btn{flex:1}
 .war .btn.ghost{background:var(--film);color:var(--ink);box-shadow:0 4px 0 var(--line);flex:0 0 118px}
-.shots{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.shots path{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-dasharray:.35 1;stroke-dashoffset:.35;filter:drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 1px var(--ink))}
 
 @media (prefers-reduced-motion:no-preference){
-  .shots path{animation:shot .3s linear forwards}
-  .rolling .die{animation:tumble .34s cubic-bezier(.3,.7,.4,1)}
-  .bt.shake{animation:knock .26s}
+  .fires .die{animation:tumble .3s cubic-bezier(.3,.7,.4,1)}
   .over .mid.won .rd,.over .mid.lost .rd{animation:stamp .22s cubic-bezier(.2,.9,.3,1)}
 }
 @media (prefers-reduced-motion:reduce){
   .war *,.war *::after{transition-duration:0s!important;animation:none!important}
-  .shots path{stroke-dasharray:none;opacity:.8}
 }
-@keyframes shot{to{stroke-dashoffset:-1.05}}
 @keyframes tumble{from{transform:rotate(-190deg) scale(.6)}}
-@keyframes knock{30%{transform:translateY(5px)}60%{transform:translateY(-3px)}}
 @keyframes stamp{from{transform:scale(1.18);opacity:0}}
 
 @media (max-width:374px){.war{font-size:14px}.war .btn{font-size:16px;padding:0 13px}.war .bank span{font-size:16px}.tab h2{font-size:18px}.who{min-width:116px}.pl{padding:0 5px}.g{width:29px;height:29px}}
-@media (max-height:760px){.sheet.land{max-height:66%}.sheet.land.mine{max-height:53%}.bt{height:90px}.roll{top:4px}.roll .die{width:27px;height:27px}.roll em{margin-top:2px}.bt .art .ic{width:38px;height:38px}.mid{min-height:108px}.side{padding:6px 12px;gap:5px}}
+@media (max-height:760px){.sheet.land{max-height:66%}.sheet.land.mine{max-height:53%}.bt{height:78px;gap:1px;padding:2px}.roll{top:3px}.roll .die{width:26px;height:26px}.roll em{margin-top:1px;font-size:12px}.bt .art .ic{width:40px;height:40px}.r1 .bt{height:104px}.r1 .bt .art .ic{width:54px;height:54px}.side{padding:6px 12px;gap:9px}.side.def{padding-bottom:14px}.battle>header{padding:7px 14px}.battle>footer{padding:8px 14px calc(12px + var(--sab))}.over .side h3{display:none}.over .rd{font-size:23px}}
 @media (min-width:600px){.sheet,.toast{left:50%;right:auto;width:480px;margin-left:-240px}.battle{left:50%;right:auto;width:480px;margin-left:-240px}}
 
 /* ---- the three steps of a turn, always in view ---- */
