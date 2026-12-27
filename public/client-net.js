@@ -71,10 +71,11 @@
     // Repeats a request until it is answered. Every request may be repeated safely: seats go by token, actions by id.
     async function sure(route, body, token, ms) {
       const end = Date.now() + ms;
-      for (let pause = 400; ; pause = Math.min(pause * 2, 5000)) {
+      for (let pause = 400, patience = 5000; ; pause = Math.min(pause * 2, 5000), patience = 10000) { // after a change of network the first try often goes into a dead line
         try {
-          return await call(route, body, token);
+          return await call(route, body, token, patience);
         } catch (e) {
+          if (e.lost && route === 'act') lineLost(body.code);
           if (!e.lost || Date.now() + pause > end) throw e;
           await wait(pause);
         }
@@ -121,11 +122,12 @@
     }
 
     async function read(mine) {
-      stream = new AbortController();
+      const ctl = (stream = new AbortController()), slow = setTimeout(() => ctl.abort(), 20000); // no answer at all: try a new line
       asked = Math.max(asked + 1, Date.now()); // when this line was asked for: an unlocked phone may ask twice at once, and only the last one counts
       const r = await fetch(`${base}/api/stream?code=${encodeURIComponent(seat.code)}&at=${asked}`, {
         headers: { Authorization: `Bearer ${seat.token}`, Accept: 'text/event-stream' }, signal: stream.signal, cache: 'no-store',
       });
+      clearTimeout(slow);
       if (mine !== run) return;
       if (!r.ok || !String(r.headers.get('content-type')).startsWith('text/event-stream')) {
         let b = {};
@@ -181,9 +183,14 @@
     const beat = setInterval(() => {
       if (!seat || state === 'replaced') return;
       if (state === 'online' && Date.now() - lastByte > 40000) return connect();
-      call('ping', { code: seat.code }, seat.token, 8000).catch(() => {});
+      const { code, token } = seat;
+      call('ping', { code }, token, 8000).then((r) => (r.line ? behind(code, r.v) : lineLost(code)), (e) => { if (e.lost ? Date.now() - lastByte > 20000 : e.code !== 'err.online.tooFast') lineLost(code); });
     }, opt.beatMs || 25000);
     if (beat.unref) beat.unref();
+
+    // The server answers but its news does not arrive: the line is dead without looking so.
+    function lineLost(code) { if (seat && seat.code === code && state === 'online') connect(); }
+    function behind(code, v) { if (last && last.v < v) setTimeout(() => { if (last && last.v < v) lineLost(code); }, 2000); }
 
     // A phone that was locked or changed network often keeps a dead line that looks alive: start a new one at once.
     const back = () => { if (seat && state !== 'replaced') connect(); };
@@ -219,7 +226,11 @@
         if (!seat || !last || !last.game) return Promise.reject(problem('noMatch', 'No match is running'));
         const { code, token } = seat;
         const body = { code, id: secret(8), stamp: last.game.stamp, action };
-        const job = queue.then(() => sure('act', body, token, 20000));
+        const job = queue.then(() => sure('act', body, token, 20000)).then((r) => { behind(code, r.v); return r; }, (e) => {
+          if (e.code !== 'err.online.noRoom' && e.code !== 'err.online.noSeat') throw e;
+          lineLost(code); // a new server answers while our line still hangs on the old one: bring the match over
+          throw problem('comingBack', 'The match is coming back. Wait a moment.');
+        });
         queue = job.catch(() => {});
         return job;
       },

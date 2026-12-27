@@ -750,7 +750,7 @@ function createApp(opts = {}) {
     const seat = getSeat(room, hash);
     limit(`seat ${room.code}${seat.id}`, set.perSeat, 10e3);
     if (seat.stream) seat.stream.heard = Date.now();
-    if (route === 'ping') return reply(res, 200, { ok: true });
+    if (route === 'ping') return reply(res, 200, { ok: true, v: room.v, line: !!seat.stream }); // so that a phone notices when its line is dead
     if (route === 'act') return reply(res, 200, onAct(room, seat, b));
     if (route === 'room') return reply(res, 200, onRoom(room, seat, b));
     throw new Refused('badMessage', 404);
