@@ -46,13 +46,13 @@
       <div class="field"><svg class="board" role="application" aria-label="Map"><g class="world"><path class="coast" d="${MAP.territories.map((t) => t.path).join('')}"/>${MAP.scenery ? `<path class="rock" d="${MAP.scenery}"/>` : ''}<path class="lane" d="${(MAP.links || []).map((l) => `M${l.from}L${l.to}`).join('')}"/>
       <g class="lands">${MAP.territories.map((t) => `<path class="land" data-id="${t.id}" d="${t.path}"/>`).join('')}</g><g class="marks"></g><g class="chips"></g><g class="arrows"></g><g class="fx"></g></g></svg><div class="strip"></div></div>
       <div class="low"><div class="cash"></div><div class="shop"></div></div>`;
-    const svg = $('svg.board'); svg.addEventListener('pointerdown', down); svg.addEventListener('pointermove', moved); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up); svg.addEventListener('wheel', (e) => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.15 : .87, e.clientX, e.clientY); }, { passive: false });
-    fit(true);
+    const svg = $('svg.board'); svg.addEventListener('pointerdown', down); svg.addEventListener('pointermove', moved); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up); svg.addEventListener('wheel', (e) => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.15 : .87, e.clientX, e.clientY); }, { passive: false }); G.first = true;
   }
   // where the map sits: scale and shift
   const cam = { k: 1, x: 0, y: 0, min: .2 };
-  function fit(first) { const f = $('.field'); if (!f) return; const w = f.clientWidth, h = f.clientHeight, all = Math.min(w / 900, h / 1500); cam.min = all; if (first) { cam.k = Math.max(all, Math.min(w / 900, .37)); const t = B.by[G.s.players[G.me].home]; cam.x = w / 2 - t.cx * cam.k; cam.y = h / 2 - t.cy * cam.k; } place(); }
-  function place() { const f = $('.field'); if (!f) return; const w = f.clientWidth, h = f.clientHeight, W = 900 * cam.k, H = 1500 * cam.k; cam.x = W <= w ? (w - W) / 2 : Math.min(0, Math.max(w - W, cam.x)); cam.y = H <= h ? (h - H) / 2 : Math.min(0, Math.max(h - H, cam.y)); $('.world').setAttribute('transform', `translate(${cam.x} ${cam.y}) scale(${cam.k})`); }
+  const STRIP = 92;     // room at the bottom for the hint box, so that it never hides a land for good
+  function fit(first) { const f = $('.field'); if (!f) return; const w = f.clientWidth, h = f.clientHeight, all = Math.min(w / 900, h / 1500); cam.min = all; if (first) { cam.k = Math.max(all, Math.min(w / 900, .37)); const t = B.by[G.s.players[G.me].home]; cam.x = w / 2 - t.cx * cam.k; cam.y = (h - STRIP) / 2 - t.cy * cam.k; } place(); }
+  function place() { const f = $('.field'); if (!f) return; const w = f.clientWidth, h = f.clientHeight, W = 900 * cam.k, H = 1500 * cam.k; cam.x = W <= w ? (w - W) / 2 : Math.min(0, Math.max(w - W, cam.x)); cam.y = H <= h - STRIP ? (h - STRIP - H) / 2 : Math.min(0, Math.max(h - STRIP - H, cam.y)); $('.world').setAttribute('transform', `translate(${cam.x} ${cam.y}) scale(${cam.k})`); }
   function zoom(q, cx, cy) { const r = $('.field').getBoundingClientRect(), k = Math.max(cam.min, Math.min(1.4, cam.k * q)), px = cx - r.left, py = cy - r.top; cam.x = px - (px - cam.x) * k / cam.k; cam.y = py - (py - cam.y) * k / cam.k; cam.k = k; place(); }
   const toMap = (e) => { const r = $('.field').getBoundingClientRect(); return [(e.clientX - r.left - cam.x) / cam.k, (e.clientY - r.top - cam.y) / cam.k]; };
   addEventListener('resize', () => { if (page === 'table') fit(); });
@@ -193,7 +193,7 @@
       const win = e.win === I, r = d.querySelector('.res'); r.textContent = !e.win ? 'Nobody is left' : win ? (e.meet ? 'You broke through' : e.rivals ? 'You beat them to it' : mineA ? `You took ${B.by[e.at].name}` : `You held ${B.by[e.at].name}`) : e.meet || e.rivals ? 'Your army was beaten' : mineA ? 'Your attack failed' : `You lost ${B.by[e.at].name}`; r.style.cssText = `background:${win ? '#1C5E46' : '#A8321C'};color:#fff`; snd(win ? 'hit' : 'miss'); await wait(T.card - 450 - 60); d.remove();
     }
   }
-  function begin(s, ms, plan) { G.s = s; G.stage = 'plan'; G.plan = plan ? { pick: plan.pick, buys: plan.buys.slice(), orders: plan.orders.map((o) => ({ ...o, units: { ...o.units } })) } : blank(); G.hist = []; G.ready = false; G.sel = G.roll = G.last = G.look = null; G.shownRound = 0; if (ms != null) G.ends = Date.now() + ms; beat = 0; draw(); pickSheet(); const n = Rush.RULES.rounds - s.round; if (n === 2 || n === 0) toast(n ? '3 rounds left. Most capitals wins.' : 'Last round. Everything counts.'); }
+  function begin(s, ms, plan) { G.s = s; G.stage = 'plan'; G.plan = plan ? { pick: plan.pick, buys: plan.buys.slice(), orders: plan.orders.map((o) => ({ ...o, units: { ...o.units } })) } : blank(); G.hist = []; G.ready = false; G.sel = G.roll = G.last = G.look = null; G.shownRound = 0; if (ms != null) G.ends = Date.now() + ms; beat = 0; draw(); if (G.first) { G.first = false; fit(true); } pickSheet(); const n = Rush.RULES.rounds - s.round; if (n === 2 || n === 0) toast(n ? '3 rounds left. Most capitals wins.' : 'Last round. Everything counts.'); }
 
   /* ================= alone against bots ================= */
   function solo() {
