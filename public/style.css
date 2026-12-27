@@ -145,7 +145,7 @@
 .war .go>b,.war .go>.ic{background:var(--pc);color:var(--pi);align-self:stretch;height:auto;min-height:44px;min-width:46px;display:grid;place-items:center;font-size:16px;padding:0 8px}
 .war .go>.ic{padding:0 14px;width:46px}
 .war .go:disabled{opacity:.5}
-.gos+.quiet{margin-top:10px}
+.gos+.quiet,.cards+.quiet{margin-top:10px}
 .btn{border-radius:4px}
 .war .btn{background:var(--pc);color:var(--pi);box-shadow:0 4px 0 var(--pd);font-weight:800;font-size:17px;min-height:50px;padding:0 18px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform .08s,box-shadow .08s}
 .war .btn:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 var(--pd)}
