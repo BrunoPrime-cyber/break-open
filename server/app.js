@@ -85,7 +85,7 @@ function createApp(opts = {}) {
   const view = makeView(engine);
   if (bots.use) bots.use(engine);
   const styles = bots.styles || [undefined];
-  const bot = (state, level, seed) => bots.next(state, { level, seed, style: styles[seed % styles.length] });
+  const bot = (state, level, seed, truces) => bots.next(state, { level, seed, truces, style: styles[seed % styles.length] });
   const key = crypto.createHash('sha256').update(opts.saveKey || saveKey()).digest();
   const dataId = sha(version).slice(0, 12); // a page with another id is out of date and reloads itself
   const known = {
@@ -372,7 +372,7 @@ function createApp(opts = {}) {
     let action = turns.pass();
     if (++seat.steps <= set.maxBotSteps) {
       try {
-        action = bot(view.blind(room.state, seat.player), room.settings.botLevel, room.botSeed + seat.player) || action; // bots see no more than people do
+        action = bot(view.blind(room.state, seat.player), room.settings.botLevel, room.botSeed + seat.player, !isHuman(seat)) || action; // bots see no more than people do, and never make or break a truce in a person's name
         return commit(room, play(room, seat.player, action));
       } catch (e) {
         set.log(`room ${room.code}: bot move ${JSON.stringify(action)} failed: ${e.message}`);
@@ -424,6 +424,9 @@ function createApp(opts = {}) {
         if (new Set(units).size !== units.length) throw new Refused('badMessage');
         return { type: a.type, from: oneOf(a.from, known.land), to: oneOf(a.to, known.land), units };
       }
+      case 'truceOffer': case 'truceAccept': case 'truceRefuse': case 'truceBreak':
+        if (!Number.isInteger(a.who) || a.who < 0 || a.who >= MAX_SEATS) throw new Refused('badMessage');
+        return { type: a.type, who: a.who };
       default: throw new Refused('badMessage');
     }
   }
@@ -444,7 +447,7 @@ function createApp(opts = {}) {
       commit(room, { state: room.undo, events: [] });
       return { ok: true, v: room.v };
     }
-    const calm = ['buy', 'buyMany', 'trade', 'move'].includes(action.type); // no dice, nothing learned: may be taken back
+    const calm = ['buy', 'buyMany', 'trade', 'move'].includes(action.type); // no dice, nothing learned: may be taken back. A truce action never is: the other player counts on it
     const was = room.state;
     try {
       r = play(room, seat.player, action);
