@@ -324,10 +324,10 @@
     const ph = book.state.phase, at = !mine ? -1 : ph === 'fortify' ? 2 : ph === 'war' ? 1 : 0, names = ['Build and move', 'Attack', 'Fortify'], playing = READ.current(book.state) === book.me ? 'A bot ends your turn' : esc(book.name(READ.current(book.state))) + ' is playing';
     const hint = book.over ? 'The match is over.' : !mine ? playing + '.' : at === 0 ? (o.attacks ? 'Buy and move in any order. Then drag an army onto an enemy to attack.' : 'Buy troops, and move your army to the edge of your land. You attack from there.') : at === 1 ? (o.attacks ? 'Your armies can attack again and again. Press Fortify when you are done.' : 'No more attacks possible. Press Fortify.') : 'Move troops up to 2 lands to guard what you took. Each moves once.';
     const main = at === 1 ? ['tofortify', 'Fortify', 'Stop attacking'] : ['end', 'End turn', at === 0 ? 'Without attacking' : n ? count(n, 'troop') + ' can move' : 'All done'];
-    return `<div class="steps"><ol>${names.map((q, i) => `<li class="${i === at ? 'on' : i < at ? 'done' : ''}"${i === at ? ' aria-current="step"' : ''}><b>${i + 1}</b>${q}</li>`).join('')}</ol><p>${hint}</p></div>
+    return `<div class="steps"><ol>${names.map((q, i) => `<li data-do="step" data-id="${i}" class="${i === at ? 'on' : i < at ? 'done' : ''}"${i === at ? ' aria-current="step"' : ''}><b>${i + 1}</b>${q}</li>`).join('')}</ol><p>${hint}</p></div>
       <button data-do="guide">${Icons.svg('guide', { size: 22 })}<span>Troops</span></button>
       <button data-do="zoom">${Icons.svg('map', { size: 22 })}<span>${o.zoomed ? 'Whole map' : 'Zoom in'}</span></button>
-      <button data-do="buy" ${can && !book.buyClosed ? '' : 'disabled'}>${Icons.svg('buy', { size: 22 })}<span>Buy</span></button>
+      <button data-do="buy" ${can && !book.buyClosed ? '' : 'aria-disabled="true"'}>${Icons.svg('buy', { size: 22 })}<span>Buy</span></button>
       ${book.over ? `<button class="end" data-do="over" style="${book.vars(book.state.winner)}"><b>Match over</b><span>${book.state.winner === book.me ? 'You won' : esc(book.name(book.state.winner)) + ' won'}</span></button>` : `<button class="end" ${book.online && !mine ? 'disabled' : ''} data-do="${mine ? main[0] : 'hurry'}" style="${book.vars(READ.current(book.state))}"><b>${mine ? main[1] : book.online ? 'Wait' : 'Skip ahead'}</b><span>${mine ? main[2] : playing}</span></button>`}`;
   }
 
@@ -396,7 +396,7 @@
     }).join('');
     const N = ui.basket.length;
     return tab(book, book.me, 'Buy troops') + `<div class="places" role="group" aria-label="Where the troops appear">${places.map(p => `<button data-do="at" data-id="${p}" class="${p === at ? 'on' : ''}" aria-pressed="${p === at}"><b>${esc(book.lands[p].name)}</b><span>${count(book.free(p) - ui.basket.filter(b => b.at === p).length, 'free slot')}</span></button>`).join('') || '<p class="quiet">You have nowhere to build this turn.</p>'}</div>
-      <ul class="body shop">${rows}</ul><footer class="foot"><div class="left"><span>Left after buying</span><div>${RES.map(r => `<span class="res">${Icons.svg(r, { size: 18, title: RES_NAME[r] })}<b>${left(r)}</b></span>`).join('')}</div></div><button class="btn" data-do="paybuy" ${N ? '' : 'disabled'}>${N ? 'Buy ' + count(N, 'troop') : 'Pick troops'}</button></footer>`;
+      ${at && room <= 0 ? `<p class="full">${esc(book.lands[at].name)} is full: ${book.stack} troops at most.${places.some(p => book.free(p) > ui.basket.filter(b => b.at === p).length) ? ' Tap another land above.' : ''}</p>` : ''}<ul class="body shop">${rows}</ul><footer class="foot"><div class="left"><span>Left after buying</span><div>${RES.map(r => `<span class="res">${Icons.svg(r, { size: 18, title: RES_NAME[r] })}<b>${left(r)}</b></span>`).join('')}</div></div><button class="btn" data-do="paybuy" ${N ? '' : 'disabled'}>${N ? 'Buy ' + count(N, 'troop') : 'Pick troops'}</button></footer>`;
   }
 
   function orderSheet(book, ui) {
@@ -420,7 +420,7 @@
   function tradeSheet(book, ui) {
     const R = READ.res(book.state, book.me), k = (book.rules.bank || {}).give || 3, g = (book.rules.bank || {}).get || 1; const ok = book.mine() && book.legal && book.legal.trade !== false && ui.give && ui.get && ui.give !== ui.get && R[ui.give] >= k;
     const row = (key, title, dis) => `<h3>${title}</h3><div class="four">${RES.map(r => `<button data-do="${key}" data-id="${r}" class="${ui[key] === r ? 'on' : ''}" aria-pressed="${ui[key] === r}" ${dis(r) ? 'disabled' : ''}>${Icons.svg(r, { size: 26 })}<b>${RES_NAME[r]}</b><span>${key === 'give' ? 'You have ' + (R[r] || 0) : 'Get ' + g}</span></button>`).join('')}</div>`;
-    return tab(book, book.me, 'Trade') + `<div class="body">${row('give', 'Give ' + k, r => (R[r] || 0) < k)}${row('get', 'For ' + g, r => r === ui.give)}</div><footer class="foot"><div class="left"><span>Trade as often as you like on your turn.</span></div><button class="btn" data-do="paytrade" ${ok ? '' : 'disabled'}>${ok ? `Trade ${k} ${ui.give} for ${g} ${ui.get}` : 'Pick two'}</button></footer>`;
+    return tab(book, book.me, 'Trade') + `<div class="body">${row('give', 'Give ' + k, r => (R[r] || 0) < k)}${row('get', 'For ' + g, r => r === ui.give)}</div><footer class="foot"><div class="left"><span>${!book.mine() ? 'You can trade on your turn.' : book.buyClosed ? 'You can trade only before your first attack. Wait for your next turn.' : RES.some(r => (R[r] || 0) >= k) ? 'As often as you like, until your first attack.' : `You need ${k} of one kind to trade.`}</span></div><button class="btn" data-do="paytrade" ${ok ? '' : 'disabled'}>${ok ? `Trade ${k} ${ui.give} for ${g} ${ui.get}` : 'Pick two'}</button></footer>`;
   }
 
   function guideScreen(book, ui) {
@@ -536,6 +536,11 @@
       map.chips(chipsFor(id, tg));
       map.show([id].concat(Object.keys(tg)), sheetH(), id);
     }
+    /* a tap on something that is off, or on a step, gets an answer */
+    const closed = what => book.over ? 'The match is over.' : !book.mine() ? `You can ${what} on your turn.` : `You can ${what} only before your first attack. Wait for your next turn.`;
+    const stepText = i => { const ph = book.mine() ? book.state.phase : ''; return [ph === 'buy' ? 'Step 1, now: buy troops and move armies, in any order.' : 'Step 1: buy troops and move armies, in any order.',
+      ph === 'buy' ? 'Step 2 starts by itself when you attack. Then buying is over.' : 'Step 2: drag an army onto a land next to it. It may attack again and again.',
+      ph === 'war' ? 'Step 3 is next: press Fortify when you are done attacking.' : ph === 'fortify' ? 'Step 3, now: move troops to guard your land. Then press End turn.' : 'Step 3 comes after your attacks: move troops to guard what you took.'][i]; };
     let stuck = null;    // the land that has just told why it cannot send anyone
     /* the troop picked on the sheet of this land: an order from there is for that one */
     const chosen = from => view && view.type === 'land' && view.id === from && view.troop ? book.land(from).troops.filter(q => String(q.id) === view.troop).map(q => q.id) : null;
@@ -546,7 +551,7 @@
     const moveAll = (f, t) => { const c = book.crew(f, t, 'move'); if (!c.length) return toast(book.lands[t].name + ' is full'); return run({ type: 'move', from: f, to: t, units: c }); };
 
     const DO = {
-      close, guide: () => { map.select(null); show({ type: 'guide', unit: null, get extra() { return o.extra ? o.extra() : ''; } }); }, trade: () => { map.select(null); show({ type: 'trade', give: null, get: null }); }, buy: () => openBuy(), buyat: d => openBuy(d.id),
+      close, guide: () => { map.select(null); show({ type: 'guide', unit: null, get extra() { return o.extra ? o.extra() : ''; } }); }, trade: () => { map.select(null); show({ type: 'trade', give: null, get: null }); }, buy: () => book.mine() && !book.buyClosed ? openBuy() : toast(closed('buy')), step: d => toast(stepText(+d.id)), buyat: d => openBuy(d.id),
       zoom: () => { map.zoomed() ? map.fitAll() : map.home(homes()); }, hurry: () => { if (cb.hurry) cb.hurry(); }, over: () => { if (cb.over) cb.over(); }, end: async () => { close(); if (!book.locked) await cb.endTurn(); },
       troop: d => { view.troop = view.troop === d.id ? null : d.id; draw(true); if (view.troop) { const x = sheet.querySelector('.detail'); if (x) x.scrollIntoView({ block: 'nearest' }); } }, unit: d => { view.unit = d.id; draw(true); },
       tofortify: async () => { lead = null; close(); if (!book.locked) await cb.toFortify(); }, strike: d => strikeAll(d.from, d.to),
