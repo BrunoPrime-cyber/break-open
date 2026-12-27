@@ -661,6 +661,7 @@
       const s = book.state, ph = s.phase, round = READ.round(s); if (!o.tips || !o.tips.on() || book.over || !book.mine()) return null; if (round > 2) { o.tips.off(); return null; }
       const asks = truceCan(book).answer[0]; if (asks != null) return { text: `${esc(book.name(asks))} offers a truce. Answer at the top, or just play on.` };
       const moves = book.legal.moves, size = id => book.land(id).troops.length, mine = id => book.land(id).owner === book.me, cap = book.map.territories.find(t => t.founder === book.me);
+      if (cap && !book.map.territories.some(t => t.capital && mine(t.id))) return null;      // the hint line then says that you are still in
       const arrow = (m, text) => ({ text, from: m.from, to: m.to }), big = (a, b) => size(b.from) - size(a.from);
       if (ph === 'fortify') { const g = cap && mine(cap.id) && size(cap.id) < 3 && moves.filter(m => m.to === cap.id && size(m.from) > 2).sort(big)[0]; return g ? arrow(g, 'Guard your capital: drag troops to it. Then press End turn.') : { text: 'Last step: guard your land if you like. Then press End turn.', ring: 'end' }; }
       if (ph === 'war') return { text: moves.some(m => m.kind === 'attack') ? 'Go on: drag an army onto another land. Or press Fortify to stop.' : 'No attacks left. Press Fortify for the last step.', ring: 'end' };
