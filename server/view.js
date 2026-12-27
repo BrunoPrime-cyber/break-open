@@ -2,7 +2,7 @@
 // What one player may know. Fields are allowed one by one: anything new in the engine stays on the server until it is added here.
 // Which troops are hidden is decided by engine.view; this file adds other players' resources, the events and the dice.
 
-const SHOWN = ['v', 'turn', 'player', 'phase', 'winner', 'reason', 'points', 'truces'];
+const SHOWN = ['v', 'turn', 'player', 'phase', 'winner', 'reason', 'points', 'truces', 'story'];
 const HANDLED = ['players', 'territories', 'opening', 'buildAt', 'data', 'rng', 'seed', 'nextId']; // treated below, or never sent
 const EVENT = ['type', 'player', 'turn', 'phase', 'at', 'from', 'to', 'troop', 'unit', 'troops', 'kind', 'enemy', 'terrain', 'attackers', 'defenders', 'winner', 'outcome',
   'round', 'hits', 'burned', 'heals', 'healed', 'by', 'hp', 'rank', 'name', 'side', 'reason', 'capital', 'continent', 'points', 'left'];
@@ -69,7 +69,7 @@ module.exports = function makeView(engine) {
 
   // For the sealed save: all but the dice and the data files, which `fresh` (a new game with the same players) brings back.
   const pack = ({ data, rng, seed, ...rest }) => rest;
-  const unpack = (packed, fresh) => ({ ...fresh, ...packed });
+  const unpack = (packed, { data, rng, seed }) => ({ ...packed, data, rng, seed }); // what an older version did not have stays away: the engine knows how to go on without
 
   return { blind, forPlayer, events, pack, unpack, unknown };
 };
