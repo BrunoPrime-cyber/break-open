@@ -71,7 +71,7 @@
     // Repeats a request until it is answered. Every request may be repeated safely: seats go by token, actions by id.
     async function sure(route, body, token, ms) {
       const end = Date.now() + ms;
-      for (let pause = 400, patience = 5000; ; pause = Math.min(pause * 2, 5000), patience = 10000) { // after a change of network the first try often goes into a dead line
+      for (let pause = 400, patience = route === 'act' ? 5000 : 10000; ; pause = Math.min(pause * 2, 5000), patience = 10000) { // after a change of network the first try often goes into a dead line
         try {
           return await call(route, body, token, patience);
         } catch (e) {

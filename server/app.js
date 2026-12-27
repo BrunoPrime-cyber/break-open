@@ -537,6 +537,7 @@ function createApp(opts = {}) {
         if (room.status !== 'lobby') throw new Refused('running');
         changeSettings(room, b.settings);
       } else if (b.op === 'start') {
+        if (room.status === 'playing') return { ok: true }; // the same tap, sent again after a lost answer
         if (room.status !== 'lobby') throw new Refused('started');
         start(room);
       } else if (b.op === 'free') {
@@ -544,6 +545,7 @@ function createApp(opts = {}) {
         if (!target || target === seat || !isHuman(target)) throw new Refused('pickPlayer');
         vacate(room, target);
       } else if (b.op === 'again') {
+        if (room.status === 'lobby') return { ok: true };
         if (room.status !== 'over') throw new Refused('running');
         room.status = 'lobby';
         room.state = null;
