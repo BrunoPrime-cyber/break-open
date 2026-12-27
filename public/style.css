@@ -329,4 +329,5 @@
 .sheet.land .army,.sheet.rival *+.army{margin-top:14px}.sheet .six .army{margin-top:12px}
 .own{display:inline-block;margin:0 0 0 7px;padding:1px 6px;background:var(--ink);color:#fff;font-size:13px;font-weight:500;line-height:1.35;border-radius:2px;vertical-align:1px}
 .shop .id .own{margin:2px 0 0;display:table}.seg.armies{margin-bottom:8px}.card .seg.armies button{display:grid;justify-items:center;gap:3px;font-size:14px}
+.card .stick~.alt{position:relative;z-index:1}
 .people small{display:flex;align-items:center;gap:5px;font-size:14px;color:var(--soft)}

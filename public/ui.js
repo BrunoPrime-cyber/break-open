@@ -61,6 +61,7 @@
       base: id => (units[id] || {}).base || id,
       list: p => { const a = book.army(p); return o.troops.units.filter(u => !u.base).map(u => a && a.troop.base === u.id ? units[a.troop.id] : u); },
       price: u => { const c = Object.assign({}, book.unit(u).cost), more = ((book.army(book.me) || {}).cost || {})[u] || {}; for (const r in more) c[r] = (c[r] || 0) + more[r]; return c; },
+      pays: (t, p) => { const most = ((book.army(p) || {}).rules || {}).landPays || 99, extra = t.capital && book.rules.capitalIncome || {}; return RES.reduce((s, r) => { s[r] = Math.min(most, t.income[r] || 0) + (extra[r] || 0); return s; }, {}); },
       cost: u => RES.map(r => [r, (book.unit(u).cost || {})[r] || 0]).filter(x => x[1]),
       costSum: u => book.cost(u).reduce((a, x) => a + x[1], 0) || 1,
       rank: xp => { const r = o.troops.ranks || []; let k = 0; r.forEach((q, i) => { if ((xp || 0) >= q.xp) k = i; }); return k; },
@@ -343,7 +344,7 @@
   }
 
   /* ================================================================== SHEETS (each returns html) */
-  function terrainNote(book, terrain) { const n = ((book.troops.terrain || {})[terrain] || {}).note; return n ? `<p class="gnote">${esc(n)}</p>` : ''; }
+  function terrainNote(book, terrain, owner) { const a = book.army(owner == null ? book.me : owner), n = (a && a.notes || {})[terrain] || ((book.troops.terrain || {})[terrain] || {}).note; return n ? `<p class="gnote">${esc(n)}</p>` : ''; }
   const terrainName = (book, k) => { const n = ((book.troops.terrain || {})[k] || {}).name; return n && n !== k ? n : k === 'open' ? 'Open ground' : k.charAt(0).toUpperCase() + k.slice(1); };
   function troopCard(book, t, owner, o) {
     o = o || {}; const u = book.unit(t.unit);
@@ -392,7 +393,7 @@
     else if (truceCan(book).offer.includes(L.owner)) go += `<div class="gos"><button class="txt" data-do="rival" data-id="${L.owner}">Offer ${esc(book.name(L.owner))} a truce…</button></div>`;
     const buyable = mine && book.mine() && !book.buyClosed && ui.places().includes(id) && book.free(id) > 0;
     return tab(book, L.owner, t.name, (t.capital ? Icons.svg('capital', { size: 20, title: 'Capital' + (t.city ? ': ' + t.city : ''), cls: 'capm' }) : '') + `<small>${t.capital && t.founder != null ? (t.founder === book.me ? 'Your home capital' : 'Capital of ' + esc(book.name(t.founder))) + (L.owner !== t.founder ? ', held by ' + esc(L.owner === book.me ? 'you' : book.name(L.owner)) : '') : L.owner == null ? 'No owner' : mine ? 'Yours' : esc(book.name(L.owner))}${!mine && book.army(L.owner) ? ', ' + esc(book.army(L.owner).name) : ''}</small>`) +
-      `<div class="body"><div class="facts"><div class="ter">${Icons.svg(t.terrain, { size: 26 })}<div><div class="tl"><b>${esc(terrainName(book, t.terrain))}</b><span class="inc">Pays ${resLine(t.capital ? RES.reduce((o, q) => (o[q] = (t.income[q] || 0) + ((book.rules.capitalIncome || {})[q] || 0), o), {}) : t.income) || 'nothing'}</span></div>${t.capital ? '<p class="gnote">Capital: pays 1 of everything each turn.</p>' : terrainNote(book, t.terrain)}</div></div>
+      `<div class="body"><div class="facts"><div class="ter">${Icons.svg(t.terrain, { size: 26 })}<div><div class="tl"><b>${esc(terrainName(book, t.terrain))}</b><span class="inc">Pays ${resLine(book.pays(t, L.owner == null ? book.me : L.owner)) || 'nothing'}</span></div>${t.capital ? '<p class="gnote">Capital: pays 1 of everything each turn.</p>' : terrainNote(book, t.terrain, L.owner)}</div></div>
       <p class="tl cont">${continentLine(book, t)}</p></div>
       <div class="cards">${cards}${mine ? (buyable && empty ? `<button class="tc slot buy" data-do="buyat" data-id="${id}"><span class="face">${Icons.svg('plus', { size: 22 })}</span><span class="nm">Buy here</span><span class="nt">${count(empty, 'free slot')}</span></button>` : empty ? `<div class="tc slot"><span class="face"></span><span class="nm">${count(empty, 'free slot')}</span></div>` : '') : !L.troops.length ? '<p class="quiet wide">Nobody is guarding it. A troop that can hold land may walk in.</p>' : ''}</div>${detail}${go}${mine ? '' : armyCard(book.army(L.owner))}</div>`;
   }
