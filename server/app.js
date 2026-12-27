@@ -65,8 +65,9 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 
 function cleanName(x, fallback) {
-  const n = Array.from(String(typeof x === 'string' ? x : '').replace(/[\u0000-\u001f\u007f-\u009f\u200b\u202a-\u202e\u2060-\u206f\ufeff<>]/g, '').trim());
-  return n.slice(0, 16).join('').trim() || fallback;
+  const n = Array.from(String(typeof x === 'string' ? x : '').replace(/[\u0000-\u001f\u007f-\u009f\u200b\u202a-\u202e\u2060-\u206f\ufeff\u115f\u1160\u3164\uffa0<>]/g, '').replace(/\p{Cs}/gu, '').trim()); // \p{Cs}: half an emoji, cut off by the name field
+  const name = n.slice(0, 16).join('').trim();
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) ? name : fallback;
 }
 
 function createApp(opts = {}) {
@@ -78,7 +79,7 @@ function createApp(opts = {}) {
     maxStreams: 600, watchMs: 5e3,
     idleMs: 2 * 3600e3, // nobody connected
     staleMs: 6 * 3600e3, // connected, but nobody did anything
-    hostAwayMs: 60e3, silentMs: 90e3, pingMs: 15e3, sweepMs: 5e3,
+    hostAwayMs: 60e3, lostMs: 10e3, silentMs: 90e3, pingMs: 15e3, sweepMs: 5e3,
     restoreMs: 8e3, saveDays: 7, maxBotSteps: 140,
     log: (...a) => console.error(...a),
   }, opts.settings);
@@ -125,7 +126,7 @@ function createApp(opts = {}) {
     for (let i = 2; taken.has(n); i++) n = `${name} ${i}`;
     const seat = {
       id: crypto.randomBytes(4).toString('hex'), name: n, color: COLORS.find((c) => !room.seats.some((s) => s.color === c)),
-      hash, player: -1, stream: null, goneAt: Date.now(), away: false, open: false, done: new Map(),
+      hash, other: null, player: -1, stream: null, goneAt: Date.now(), away: false, open: false, done: new Map(),
     };
     room.seats.push(seat);
     return seat;
@@ -133,7 +134,12 @@ function createApp(opts = {}) {
 
   const isHuman = (s) => s.hash !== null;
   const connected = (room) => room.seats.some((s) => s.stream);
-  const seatOf = (room, hash) => room.seats.find((s) => s.hash !== null && s.hash === hash) || null;
+  // `other` is a second browser of the same person: a link opened inside a chat app and later again in the real browser.
+  const holds = (s, hash) => s.hash !== null && (s.hash === hash || s.other === hash);
+  const seatOf = (room, hash) => room.seats.find((s) => holds(s, hash)) || null;
+  const calledLike = (s, name) => s.name.toLowerCase() === name.toLowerCase() || s.name.toLowerCase().replace(/ \d$/, '') === name.toLowerCase();
+  // The seat of someone who comes back with the same name from another browser. The first browser keeps its right to the seat.
+  const lostSeat = (room, name) => room.seats.find((s) => isHuman(s) && !s.stream && Date.now() - s.goneAt > set.lostMs && calledLike(s, name));
   const botPlays = (room, s) => !isHuman(s) || s.away || room.handed.get(s.player) === turns.key(room.state);
   const paused = (room) => !connected(room) || Date.now() < room.holdUntil;
 
@@ -222,7 +228,7 @@ function createApp(opts = {}) {
   function seal(room) {
     const body = {
       at: Date.now(), code: room.code, v: room.v, matchNo: room.matchNo, status: room.status, settings: room.settings, hostId: room.hostId, homes: room.homes,
-      seats: room.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, hash: s.hash, player: s.player, open: s.open, done: [...s.done.keys()].slice(-3) })),
+      seats: room.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, hash: s.hash, other: s.other, player: s.player, open: s.open, done: [...s.done.keys()].slice(-3) })),
       state: room.state ? view.pack(room.state) : null,
     };
     const iv = crypto.randomBytes(12);
@@ -244,7 +250,7 @@ function createApp(opts = {}) {
   function restore(save, hash) {
     if (typeof save !== 'string' || !/^[\w-]{60,}$/.test(save)) throw new Refused('badMessage');
     const b = unseal(save);
-    if (!b.seats.some((s) => s.hash === hash)) throw new Refused('noSeat', 403);
+    if (!b.seats.some((s) => holds(s, hash))) throw new Refused('noSeat', 403);
     if (b.at < Date.now() - set.saveDays * 86400e3) throw new Refused('gone', 410);
     const state = b.state ? revive(b) : null;
     let room = rooms.get(b.code);
@@ -314,7 +320,7 @@ function createApp(opts = {}) {
       const j = crypto.randomInt(i + 1);
       [order[i], order[j]] = [order[j], order[i]];
     }
-    room.seats.forEach((s, i) => { s.player = order[i]; s.done.clear(); });
+    room.seats.forEach((s, i) => { s.player = order[i]; s.done.clear(); s.away = isHuman(s) && !s.stream && Date.now() - s.goneAt > set.hostAwayMs; }); // whose phone has been gone for a while: a bot plays until it is back, nobody waits for it
     try {
       const sets = data.starts[room.settings.map][room.seats.length];
       const homes = sets[crypto.randomInt(sets.length)];
@@ -495,7 +501,7 @@ function createApp(opts = {}) {
   function vacate(room, seat) {
     endStream(seat, 'removed');
     if (room.status === 'lobby') room.seats = room.seats.filter((s) => s !== seat);
-    else Object.assign(seat, { hash: null, open: room.status === 'playing', away: false }); // a bot plays on; the next person to join takes it over
+    else Object.assign(seat, { hash: null, other: null, open: room.status === 'playing', away: false }); // a bot plays on; the next person to join takes it over
     if (seat.id === room.hostId) giveHost(room);
     if (!room.seats.some(isHuman)) return closeRoom(room, 'gone');
     if (room.status === 'playing') follow(room);
@@ -584,14 +590,13 @@ function createApp(opts = {}) {
   function onJoin(b, hash) {
     const room = getRoom(b.code);
     if (seatOf(room, hash)) return { code: room.code };
-    if (room.status === 'playing') {
-      const free = room.seats.find((s) => s.open);
-      if (!free) throw new Refused('started', 409);
-      Object.assign(free, { hash, open: false, away: false, goneAt: Date.now(), done: new Map() });
-    } else {
-      if (room.status === 'over') throw new Refused('started', 409);
-      if (room.seats.length >= room.settings.seats) throw new Refused('full', 409);
-      newSeat(room, cleanName(b.name, 'Player'), hash);
+    const name = cleanName(b.name, 'Player');
+    if (room.status === 'lobby' && room.seats.length < room.settings.seats) newSeat(room, name, hash);
+    else {
+      const free = room.seats.filter((s) => s.open), mine = free.find((s) => calledLike(s, name)), lost = mine ? null : lostSeat(room, name);
+      if (lost) lost.other = hash;
+      else if (free.length) Object.assign(mine || free[0], { hash, open: false, away: false, goneAt: Date.now(), done: new Map() });
+      else throw new Refused(room.status === 'lobby' ? 'full' : 'started', 409);
     }
     room.touched = Date.now();
     broadcast(room);
