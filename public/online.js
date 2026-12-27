@@ -83,10 +83,10 @@
         putAway: { was: t => A.store.get('breakopen.recap') === [m.room.code, matchNo, t].join(), now: t => A.store.set('breakopen.recap', [m.room.code, matchNo, t].join()) } });
       Sound.bed(true);
       if (g.state.phase === 'over') { over = g.state; result(); }
-      else ui.toast(g.state.turn === 1 && g.waiting.includes(me) ? 'You start. Good luck!' : g.waiting.includes(me) ? 'Your turn' : `${g.state.players[g.state.player].name} is playing`);
+      else ui.toast(was && g.state.turn === 1 && g.waiting.includes(me) ? 'You start. Good luck!' : g.waiting.includes(me) ? 'Your turn' : `${g.state.players[g.state.player].name} is playing`);
     } else { full(m); ui.push(m); if (over && m.room.status === 'over') result(); }
     /* someone's line dropped or came back */
-    if (was && was.room.matchNo === m.room.matchNo) m.room.seats.forEach(p => { const q = was.room.seats.find(x => x.id === p.id); if (!q || p.id === m.me.seat) return; if (!q.bot && p.bot) ui.toast(`${p.name} left. A bot takes over.`); else if (q.bot && !p.bot) ui.toast(`${p.name} is back in.`); else if (!p.bot && q.connected && !p.connected) ui.toast(`${p.name} lost the connection`); else if (!p.bot && !q.connected && p.connected) ui.toast(`${p.name} is back`); });
+    if (was && was.room.matchNo === m.room.matchNo) m.room.seats.forEach(p => { const q = was.room.seats.find(x => x.id === p.id); if (!q || p.id === m.me.seat) return; if (!q.bot && p.bot) ui.toast(`${p.name} left.${m.room.status === 'playing' ? ' A bot takes over.' : ''}`); else if (q.bot && !p.bot) ui.toast(`${p.name} is back in.`); else if (!p.bot && q.connected && !p.connected) ui.toast(`${p.name} lost the connection`); else if (!p.bot && !q.connected && p.connected) ui.toast(`${p.name} is back`); });
     if (m.room.fault) banner(m.room.fault);
   }
   let data = null; const full = m => { m.game.state.data = data; m.game.state.rng = 0; };   // the board and the rules never travel: the page has them

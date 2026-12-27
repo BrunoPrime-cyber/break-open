@@ -131,9 +131,9 @@ function createApp(opts = {}) {
   }
 
   // `hash` is the fingerprint of the phone's own secret token. The token itself is never stored and never sent by the server.
-  // Someone who has not chosen gets an army nobody in the room has; bots get any.
+  // Someone who has not chosen gets an army nobody in the room has; bots take one that the fewest have, so a match shows them all.
   function anArmy(room, hash) {
-    const free = data.factions.filter((f) => !room.seats.some((s) => s.faction === f.id)), from = hash !== null && free.length ? free.slice(0, 1) : data.factions;
+    const had = (f) => room.seats.filter((s) => s.faction === f.id).length, few = Math.min(...data.factions.map(had)), free = data.factions.filter((f) => had(f) === few), from = hash !== null && !few ? free.slice(0, 1) : free;
     return from[crypto.randomInt(from.length)].id;
   }
 
