@@ -433,7 +433,7 @@ const DATA = {
   {
    "id": "air",
    "name": "Air strike",
-   "text": "Bomb one rival land, near or far. 2 dice hit each troop there, and the last troop survives.",
+   "text": "Bomb any rival land: 2 dice for each troop there. The last one survives.",
    "does": "bomb",
    "dice": 2,
    "need": 4
@@ -441,7 +441,7 @@ const DATA = {
   {
    "id": "help",
    "name": "Emergency troops",
-   "text": "3 Infantry appear at once on one land of yours, even after your attacks.",
+   "text": "3 Infantry appear at once on a land of yours.",
    "does": "troops",
    "troops": [
     "INF",
@@ -450,10 +450,16 @@ const DATA = {
    ]
   },
   {
-   "id": "heal",
-   "name": "Heal all",
-   "text": "Every troop you have is back to full health, wherever it stands.",
-   "does": "heal"
+   "id": "supplies",
+   "name": "Fresh supplies",
+   "text": "All your troops are back to full health, and you get 2 of each resource.",
+   "does": "supply",
+   "gives": {
+    "food": 2,
+    "steel": 2,
+    "oil": 2,
+    "money": 2
+   }
   }
  ],
  "homeBoost": {

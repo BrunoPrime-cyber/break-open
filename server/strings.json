@@ -43,6 +43,5 @@
   "err.power.rival": "Choose a land of a rival.",
   "err.power.yours": "Choose a land of yours.",
   "err.power.room": "{territory} has no room for {n} more troops.",
-  "err.power.last": "Only one hurt troop is left in {territory}, and the last one always survives.",
-  "err.power.healthy": "All your troops are at full health already."
+  "err.power.last": "Only one hurt troop is left in {territory}, and the last one always survives."
 }

@@ -336,7 +336,7 @@
       <button data-do="guide" ${ring('guide')}>${Icons.svg('guide', { size: 22 })}<span>Troops</span></button>
       <button data-do="zoom">${Icons.svg('map', { size: 22 })}<span>${o.zoomed ? 'Whole map' : 'Zoom in'}</span></button>
       <button data-do="buy" ${ring('buy')} ${can && !book.buyClosed ? '' : 'aria-disabled="true"'}>${Icons.svg('buy', { size: 22 })}<span>Buy</span></button>
-      ${powersOn(book) && !book.over && READ.players(book.state)[book.me].alive !== false && !powerUsed(book, book.me) ? `<button class="pw${o.newPower ? ' ring' : ''}" data-do="power" ${mine && powersOpen(book) ? '' : 'aria-disabled="true"'}>${Icons.svg('power', { size: 22 })}<span>Power${powersOpen(book) ? '' : `<br>from round ${book.rules.powerFrom}`}</span></button>` : ''}
+      ${powersOn(book) && !book.over && READ.players(book.state)[book.me].alive !== false && !powerUsed(book, book.me) ? `<button class="pw${o.newPower ? ' ring' : ''}" data-do="power" ${mine && powersOpen(book) ? '' : 'aria-disabled="true"'}>${Icons.svg('power', { size: 22 })}<span>Power${powersOpen(book) ? '' : `<br><i>from </i>round ${book.rules.powerFrom}`}</span></button>` : ''}
       ${book.over ? `<button class="end" data-do="over" style="${book.vars(book.state.winner)}"><b>Match over</b><span>${book.state.winner === book.me ? 'You won' : esc(book.name(book.state.winner)) + ' won'}</span></button>` : `<button class="end${tip && tip.ring === 'end' ? ' ring' : ''}" ${book.online && !mine ? 'disabled' : ''} data-do="${mine ? main[0] : 'hurry'}" style="${book.vars(READ.current(book.state))}"><b>${mine ? main[1] : book.online ? 'Wait' : 'Skip ahead'}</b><span>${mine ? main[2] : playing}</span></button>`}`;
   }
 
@@ -503,7 +503,7 @@
 
   function powerSheet(book) {
     const open = powersOpen(book), say = !open ? `You can use one of these from round ${book.rules.powerFrom}, once in the whole match.` : !book.mine() ? 'You can use one of these on your turn, once in the whole match.' : 'Choose one. You get one in the whole match, and everyone will see it.';
-    const none = { bomb: book.state.phase === 'fortify' ? 'Your attacks are over this turn.' : 'No rival land can be bombed now.', troops: 'None of your lands has room.', heal: 'None of your troops is damaged.' };
+    const none = { bomb: book.state.phase === 'fortify' ? 'Your attacks are over this turn.' : 'No rival land can be bombed now.', troops: 'None of your lands has room.' };
     return tab(book, book.me, 'Your one power') + `<div class="body"><p class="quiet">${say}</p><div class="pwrs">${book.rules.powers.map(w => { const can = powerNow(book, w.id); return `<button data-do="powerpick" data-id="${esc(w.id)}" ${can ? '' : 'disabled'}><span class="pic">${Icons.svg(w.does, { size: 30 })}</span><span class="tx"><b>${esc(w.name)}</b>${esc(w.text)}${!can && open && book.mine() && none[w.does] ? `<i>${none[w.does]}</i>` : ''}</span></button>`; }).join('')}</div></div>`;
   }
 
@@ -512,10 +512,10 @@
     const w = powerOf(book, ui.power), can = powerNow(book, w.id), t = ui.at && book.lands[ui.at], L = t && book.land(ui.at);
     const mini = (T, owner) => `<div class="mini" style="${book.vars(owner)}">${T.map(d => `<span class="m">${block(book, d.unit, owner, 36)}${pips(d.hp, book.unit(d.unit).hp)}</span>`).join('')}</div>`;
     let body = '', go = '';
-    if (can && can.at && !t) body = `<p class="pwat">${Icons.svg(w.does, { size: 24 })}<span>${ui.why ? esc(ui.why) : `Tap one of the marked lands${w.does === 'bomb' ? ' to bomb it' : ''}.`}</span></p>`;
+    if (can && can.at && !t) body = `<p class="pwat">${Icons.svg(w.does, { size: 24 })}<span>${ui.why ? esc(ui.why) : `Tap one of the marked lands${w.does === 'bomb' ? ' to bomb it' : ''}.`}</span></p><p class="quiet">${esc(w.text)}</p>`;
     else if (w.does === 'bomb') { body = `<p class="pwat"><span><b>${esc(t.name)}, ${esc(book.name(L.owner))}</b></span></p>${mini(L.troops, L.owner)}<p class="quiet">${ui.why ? esc(ui.why) : `${count(w.dice, 'die', 'dice')} for each troop, ${w.need} or more takes 1 health. The last troop survives.${book.state.phase === 'buy' ? ' This is an attack: buying ends for this turn.' : ''}`}</p>`; go = `Bomb ${esc(t.name)}`; }
     else if (w.does === 'troops') { body = `<p class="pwat"><span><b>${esc(t.name)}</b></span></p>${mini(L.troops.concat(w.troops.map(u => ({ unit: u, hp: book.unit(u).hp }))), book.me)}<p class="quiet">${ui.why ? esc(ui.why) : book.state.phase === 'buy' ? 'They are ready at once.' : 'This turn they can only guard.'}</p>`; go = `Send them to ${esc(t.name)}`; }
-    else { const h = damaged(book); body = `<p class="pwat"><span>${count(h.length, 'damaged troop')} in ${count(new Set(h.map(q => q.at)).size, 'land')}</span></p>${mini(h.slice(0, 14), book.me)}`; go = 'Heal them all'; }
+    else { const h = damaged(book); body = `<p class="pwat"><span>${h.length ? `<b>${count(h.length, 'damaged troop')}</b> will be healed.` : '<b>None of your troops is damaged now.</b>'}</span></p>${mini(h.slice(0, 14), book.me)}${w.gives ? `<p class="pwat"><span>You get</span>${resLine(w.gives)}</p>` : ''}${book.state.phase === 'buy' ? '' : '<p class="quiet">Buying is over this turn, so you spend it on your next turn.</p>'}`; go = `Use ${esc(w.name)}`; }
     return tab(book, book.me, w.name) + `<div class="body">${body}</div>${go ? `<footer class="foot"><button class="btn ghost" data-do="power">Back</button><button class="btn" data-do="powergo">${go}</button></footer>` : ''}`;
   }
 
@@ -524,7 +524,7 @@
     const w = powerOf(book, e.power), who = e.player === book.me ? 'You' : book.name(e.player), at = e.at ? book.lands[e.at].name : '';
     if (e.hits) { const dead = e.hits.filter(h => !h.hp).length, hurt = e.hits.filter(h => h.hp && h.hp < h.was).length;
       return { head: `${who} used ${w.name} on ${at}`, line: (e.enemy === book.me ? 'Your troops: ' : '') + (dead || hurt ? list([dead ? `${dead} destroyed` : '', hurt ? `${hurt} damaged` : ''].filter(Boolean)) : 'every bomb missed') }; }
-    if (e.healed) return { head: `${who} used ${w.name}`, line: `${count(e.healed.length, 'troop')} back to full health` };
+    if (e.healed) return { head: `${who} used ${w.name}`, line: `${count(e.healed.length, 'troop')} healed${w.gives ? `, and ${list(RES.filter(r => w.gives[r]).map(r => `${w.gives[r]} ${r}`))}` : ''}` };
     return { head: `${who} used ${w.name} in ${at}`, line: `${count(e.troops.length, 'new troop')} there` };
   }
   const powerMarks = (book, e) => { const icon = powerOf(book, e.power).does, vars = book.vars(e.player), one = (id, text) => ({ id, icon, text, vars }); if (e.hits) return [one(e.at, '−' + e.hits.reduce((n, h) => n + h.was - h.hp, 0))]; if (e.troops) return [one(e.at, '+' + e.troops.length)];
@@ -662,10 +662,10 @@
     /* a power is shown on the map to everyone, and told above; your own is answered with its dice, or in one line */
     function powerTell(e) {
       const all = powerMarks(book, e), key = m => m.id; map.marks(told.flatMap(q => powerMarks(book, q)).filter(m => !all.some(q => key(q) === key(m))).concat(all)); fade();
-      if (e.player !== book.me) { told = told.concat(e).slice(-3); return; }
+      if (e.player !== book.me) { told = told.concat(e).slice(-3); if (e.at && !view && map.zoomed()) map.show([e.at], 0, e.at); return; }
       if (e.hits) return powerShow(e); const s = powerNews(book, e); toast(`${s.head}: ${s.line}`);
     }
-    const powerShow = e => { map.select(null); show({ type: 'powershow', e }); map.show([e.at], sheetH(), e.at, .82); };
+    const powerShow = e => { map.select(null); const v = { type: 'powershow', e }; show(v); setTimeout(() => { if (view === v) map.show([e.at], sheetH(), e.at, .82); }, calm() ? 0 : 280); };      // the sheet before it is still sliding away
     /* the land to use it on: every land that will do is lit, and the map stays free for the finger */
     function powerAim(id) {
       const can = powerNow(book, id); if (!can) return; show({ type: 'powerat', power: id, at: null, why: '' }); if (!can.at) return map.select(null);
@@ -734,7 +734,7 @@
 
     let tt = 0; function toast(text, act) { clearTimeout(tt); toastEl.innerHTML = `<span>${esc(text)}</span>${act ? `<button>${esc(act.label)}</button>` : ''}`; toastEl.classList.add('on'); if (act) toastEl.querySelector('button').onclick = () => { toastEl.classList.remove('on'); act.run(); }; tt = setTimeout(() => toastEl.classList.remove('on'), act ? 6000 : 3200); }
     const hush = () => toastEl.classList.remove('on');      // what was said in one step is wrong in the next
-    let topH = 0; const inset = () => { topH = top.offsetHeight; newsEl.style.top = topH + 'px'; map.setInset({ top: topH, bottom: bot.offsetHeight }); toastEl.style.bottom = bot.offsetHeight + 10 + 'px'; };
+    let topH = 0; const inset = () => { topH = top.offsetHeight; newsEl.style.top = topH + 'px'; map.setInset({ top: topH, bottom: bot.offsetHeight }); sheet.style.setProperty('--bot', bot.offsetHeight + 'px'); toastEl.style.bottom = bot.offsetHeight + 10 + 'px'; };
     root.addEventListener('resize', inset);
 
     return {

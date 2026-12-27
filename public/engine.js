@@ -578,7 +578,6 @@
   // One entry per power.does; w is the power as rules.json has it:
   //   attack             it counts as an attack: not after step 2, and in step 1 it closes buying like any first attack
   //   land(g, w, id)     refuses a land it cannot be used on;  without it the power needs no land
-  //   ready(g, w)        refuses to be wasted when there is nothing to do
   //   use(g, w, id, e)   does it and writes into the event e = { type: 'power', power, player, at } what happened; may return more events
   const POWERS = {
     // Rolls w.dice dice for every troop there that can be seen; w.need or more takes 1 health. Never takes the land, and never the last troop.
@@ -617,9 +616,13 @@
         e.troops = made;
       },
     },
-    heal: {
-      ready(g) { if (!hurt(g).length) g.no('power.healthy', {}, 'All your troops are at full health already.'); },
-      use(g, w, id, e) { e.healed = hurt(g); for (const h of e.healed) g.edit(h.at, g.terr(h.at).troops.findIndex((t) => t.id === h.troop), { hp: h.hp }); },
+    // Everyone back to full health, everywhere, and w.gives of each resource. It opens no buying: after the attacks the resources are for the next turn.
+    supply: {
+      use(g, w, id, e) {
+        e.healed = hurt(g);
+        for (const h of e.healed) g.edit(h.at, g.terr(h.at).troops.findIndex((t) => t.id === h.troop), { hp: h.hp });
+        g.pay(g.s.player, w.gives || {}, 1);
+      },
     },
   };
   // Every damaged troop of the player whose turn it is, with the health it has when whole.
@@ -639,7 +642,7 @@
     const g = new Game(state), can = (f) => { try { f(); return true; } catch (e) { if (!e.code) throw e; return false; } }, out = [];
     for (const { id } of g.D.rules.powers) if (can(() => powerOpen(g, id))) {
       const w = g.D.rules.powers.find((x) => x.id === id), kind = POWERS[w.does];
-      if (!kind.land) { if (!kind.ready || can(() => kind.ready(g, w))) out.push({ id }); continue; }
+      if (!kind.land) { out.push({ id }); continue; }
       const at = g.D.ts.map((t) => t.id).filter((t) => can(() => kind.land(g, w, t)));
       if (at.length) out.push({ id, at });
     }
@@ -1049,7 +1052,6 @@
     power(g, a) {
       const { s, D } = g, p = s.player, w = powerOpen(g, a.id), kind = POWERS[w.does], e = { type: 'power', power: w.id, player: p };
       if (kind.land) { if (!has(D.at, a.at)) g.no('unknown', {}, `There is no territory "${a.at}".`); kind.land(g, w, a.at); e.at = a.at; }
-      if (kind.ready) kind.ready(g, w);
       if (kind.attack && s.phase === 'buy') ACTIONS.next(g);
       s.powers = Object.assign({}, s.powers, { [p]: Object.assign({ id: w.id, turn: s.turn }, kind.land ? { at: a.at } : {}) });
       g.events.push(e);

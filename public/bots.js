@@ -102,17 +102,17 @@
     }
 
     /* The one power of the match, looked at whenever a step has nothing better left. It is tried out on a copy, with other dice than the real ones, and judged
-       only by what changes there: whom it kills or hurts, whom it adds or heals, which attacks it opens, and how much safer it makes my lands. So any power in the
+       only by what changes there: whom it kills or hurts, whom it adds or heals, what it pays, which attacks it opens, and how much safer it makes my lands. So any power in the
        data works. What it has to bring falls from round to round, so nobody sits on it for ever. powers: false = leave it alone. */
     function power() {
-      const war = S.phase === 'war', late = S.phase === 'fortify', best4 = (l, f) => l.map((id) => ({ id, s: f(id) })).sort((a, b) => b.s - a.s).slice(0, 4).map((x) => x.id);
+      const war = S.phase === 'war', late = S.phase === 'fortify', go = (l) => (war ? l.filter((t) => !t.acted) : l), best4 = (l, f) => l.map((id) => ({ id, s: f(id) })).sort((a, b) => b.s - a.s).slice(0, 4).map((x) => x.id);
       const urge = (id) => { const l = at(id).troops; return mine(id) ? (hot(id) ? threat(id, l) * value(id) : 0) + (front(id) ? 1 : 0) + (by[id].capital ? 1 : 0) : army(l) * (near(id).some(mine) ? 1.5 : .6) + (near(id).some(mine) ? value(id) * .5 : 0); };
-      const chance = (to, from, was, now) => { const ter = by[to].terrain; return odds(crewOf(now(from), ter), now(to), ter) - odds(crewOf(was(from), ter), was(to), ter); };
+      const chance = (to, from, was, now) => { const ter = by[to].terrain; return odds(crewOf(go(now(from)), ter), now(to), ter) - odds(crewOf(go(was(from)), ter), was(to), ter); };
       let best = null;
       for (const w of legal.powers) for (const id of w.at ? best4(w.at, urge) : [null]) {
         const a = Object.assign({ type: 'power', id: w.id }, id ? { at: id } : {}); let gain = 0;
         for (let k = 0; k < 3; k++) {
-          const s = E.apply(E.reseed(S, `power${k}/${seed}/${S.turn}`), a).state, was = (q) => at(q).troops, now = (q) => s.territories[q].troops, open = new Map();
+          const s = E.apply(E.reseed(S, `power${k}/${seed}/${S.turn}`), a).state, was = (q) => at(q).troops, now = (q) => s.territories[q].troops, open = new Map(); gain += .8 * (total(s.players[me].res) - total(S.players[me].res));
           for (const q of T.map((t) => t.id).filter((x) => s.territories[x] !== at(x))) {
             const diff = army(now(q)) - army(was(q));
             if (mine(q)) { gain += .8 * diff; if (hot(q)) gain += Math.max(0, threat(q, was(q)) - threat(q, now(q))) * value(q); }
