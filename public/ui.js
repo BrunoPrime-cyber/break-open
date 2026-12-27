@@ -656,7 +656,7 @@
     let tt = 0; function toast(text, act) { clearTimeout(tt); toastEl.innerHTML = `<span>${esc(text)}</span>${act ? `<button>${esc(act.label)}</button>` : ''}`; toastEl.classList.add('on'); if (act) toastEl.querySelector('button').onclick = () => { toastEl.classList.remove('on'); act.run(); }; tt = setTimeout(() => toastEl.classList.remove('on'), act ? 6000 : 3200); }
     const hush = () => toastEl.classList.remove('on');      // what was said in one step is wrong in the next
     let topH = 0; const inset = () => { topH = top.offsetHeight; newsEl.style.top = topH + 'px'; map.setInset({ top: topH, bottom: bot.offsetHeight }); toastEl.style.bottom = bot.offsetHeight + 10 + 'px'; };
-    root.addEventListener('resize', inset);
+    root.addEventListener('resize', () => { const whole = !map.zoomed() && !view; inset(); if (whole) map.fitAll(); });      // a map shown whole stays whole when the phone is turned
 
     return {
       book, map, toast, tell, close, open: openLand, openBuy, openOrder, openGuide: DO.guide, openTrade: DO.trade,
