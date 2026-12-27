@@ -15,6 +15,14 @@ const mine = (p) => p.v.game && p.v.room.status === 'playing' && p.v.game.waitin
 const fails = async (work) => { try { await work(); return ''; } catch (e) { return e.code || String(e); } };
 (async () => {
   let app = createApp({ settings: quick, saveKey: KEY, ...null }), port = await app.start(0, '127.0.0.1'), url = `http://127.0.0.1:${port}`;
+  // every start: real cities of that map, one for each player, none twice, and starting help only for homes of that set
+  for (const map of ['realm', 'world']) for (const n of [2, 3, 4, 5]) {
+    const cities = new Set(DATA[map].territories.filter((x) => x.capital).map((x) => x.id)), sets = DATA.starts[map][n], help = DATA.boosts[map][n];
+    t(`${map} ${n}: starts are real cities, ${n} of them, no repeats`, sets.length > 0 && sets.every((q) => q.length === n && new Set(q).size === n && q.every((id) => cities.has(id))));
+    t(`${map} ${n}: starting help fits the starts`, help.length === sets.length && help.every((h, i) => Object.entries(h).every(([id, k]) => sets[i].includes(id) && k > 0)) && DATA.rules.seatBoost[n].length === n);
+  }
+  { const homes = DATA.starts.realm[2][0], m = DATA.realm, s = Engine.newGame({ map: { ...m, territories: m.territories.map((x) => ({ ...x, capital: homes.includes(x.id) })) }, troops: DATA.troops, rules: { ...DATA.rules, capitalsToWin: 2, homeBoost: { [homes[0]]: 4 } }, players: [{ name: 'A' }, { name: 'B' }], seed: 5 }), at = s.territories[homes[0]].owner;
+    const extra = (p) => s.players[p].res.oil - DATA.rules.start.oil - (p === 0 ? Engine.income(s, 0).gain.oil || 0 : 0); t('starting help reaches the right player', [0, 1].every((p) => extra(p) === (p === at ? 4 : 0) + DATA.rules.seatBoost[2][p])); }
   // every size and both maps: matches with people who play like bots, to the end
   for (const map of ['realm', 'world']) for (const seats of [2, 3, 4, 5]) {
     const a = phone(url), b = phone(url); await a.net.newRoom('A', { map, seats, botLevel: 'easy' }); await until(() => a.v); await b.net.join(a.v.room.code, 'B'); await until(() => a.v.room.seats.length === 2);
