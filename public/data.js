@@ -471,6 +471,40 @@ const DATA = {
  "healIn": "city",
  "truceRounds": 3,
  "trucePrice": 2,
+ "powerFrom": 4,
+ "powers": [
+  {
+   "id": "air",
+   "name": "Air strike",
+   "text": "Bomb any rival land: 3 dice for each troop there. The last one survives.",
+   "does": "bomb",
+   "dice": 3,
+   "need": 4
+  },
+  {
+   "id": "help",
+   "name": "Emergency troops",
+   "text": "2 Infantry and a Tank appear at once on a land of yours.",
+   "does": "troops",
+   "troops": [
+    "INF",
+    "INF",
+    "TNK"
+   ]
+  },
+  {
+   "id": "supplies",
+   "name": "Fresh supplies",
+   "text": "All your troops are back to full health, and you get 3 of each resource.",
+   "does": "supply",
+   "gives": {
+    "food": 3,
+    "steel": 3,
+    "oil": 3,
+    "money": 3
+   }
+  }
+ ],
  "seatBoost": {
   "2": [0, 2],
   "3": [0, 1, 2],

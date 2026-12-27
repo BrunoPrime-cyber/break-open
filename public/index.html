@@ -102,6 +102,7 @@ function card() {
     <li><b>Goal:</b> every player has one capital. Take them all to win. After round ${R.turnLimit}, most points wins.</li></ul>
     <ol class="three"><li><b>Build and move.</b> Buy troops and move them, in any order. Buying ends at your first attack.</li><li><b>Attack.</b> Drag an army onto a land next to it: a rival’s, or a grey one that nobody owns. If it wins, it can attack again.</li><li><b>Fortify.</b> Move troops to guard what you took. Then end your turn.</li></ol>
     <ul class="how">${R.truceRounds ? `<li><b>Truces:</b> tap a rival’s badge at the top to offer one. If they accept, neither of you can attack the other for ${R.truceRounds} rounds. To break it early you must pay them ${R.trucePrice} of each resource, so keep that much in hand.</li>
+    ` : ''}${R.powerFrom ? `<li><b>Power:</b> from round ${R.powerFrom} you can use one power, once in the whole match: ${R.powers.map(w => w.name.toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' or $1')}. Tap Power to choose.</li>
     ` : ''}<li><b>If you lose your capital</b> you are not out. You lose its income, but you can still buy troops on any land you own and take it back.</li>
     <li><b>Armies:</b> everyone picks one of three. Each has one strength, one weakness, and one troop nobody else has. Tap a rival’s land to see theirs.</li>
     <li><b>Cities</b> pay 2 and heal the troops in them. Other lands pay 1.</li>
@@ -142,6 +143,7 @@ function hear(ev) {
     else if (e.type === 'turn' && e.player === me && e.turn > 1) setTimeout(() => say('turn'), 250);
     else if (e.type === 'capture' && e.enemy === me) say('warning');
     else if (e.type === 'truce' && e.kind === 'broken' && e.enemy === me) say('warning');
+    else if (e.type === 'power') { say(e.hits ? 'aircraft' : e.troops ? 'march' : 'promotion'); if (e.hits) setTimeout(() => say('artillery'), 700); }
   }
 }
 function begin(m) {

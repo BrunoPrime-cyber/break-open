@@ -13,6 +13,7 @@
     capitalsToWin: 0, holdCapitals: true, turnLimit: 0, capitalNeeds: '', mustLeave: 1, seaRoll: 0,
     build: 'any', freshActs: true, foodFree: 8, heal: 1, fuelOnUse: false,
     truceRounds: 0, trucePrice: 2,        // truces: how long they last (0 = there are none) and how much of each resource breaking one costs
+    powerFrom: 0, powers: [],             // commander powers: the first round they work in (0 = there are none), and the list to choose from
   };
   const KNOWN = {                         // every field of rules.json the engine reads; check() warns about any other
     rules: [...Object.keys(RULES), 'start', 'startTroops', 'baseIncome', 'capitalIncome', 'turnLimitByPlayers', 'startSets', 'bank', 'points', 'setup', 'notes', 'healIn', 'homeBoost', 'seatBoost'],
@@ -234,6 +235,10 @@
     if (rules.capitalNeeds && !units.has(rules.capitalNeeds)) errors.push(`rules.capitalNeeds "${rules.capitalNeeds}" does not exist.`);
     for (const [part, given] of [['rules', rules], ['setup', set], ['bank', rules.bank], ['points', rules.points]]) for (const k in given) {
       if (!KNOWN[part].includes(k)) warnings.push(`rules.json: "${part === 'rules' ? '' : part + '.'}${k}" is not known to the engine, so it does nothing.`);
+    }
+    for (const w of rules.powers || []) {
+      if (!has(POWERS, w.does)) errors.push(`rules.powers "${w.id}": "${w.does}" is not known (use ${Object.keys(POWERS).join(', ')}).`);
+      for (const id of w.troops || []) if (!units.has(id)) errors.push(`rules.powers "${w.id}": troop "${id}" does not exist.`);
     }
     for (const n in rules.startSets) for (const list of rules.startSets[n]) {
       if (list.length !== +n || new Set(list).size !== list.length) errors.push(`rules.startSets for ${n} players: every list needs ${n} different capitals.`);
@@ -600,6 +605,84 @@
     return { p, q };
   }
 
+  // ───────────────────────── commander powers ─────────────────────────
+  // rules.powers lists them, rules.powerFrom is the first round they work in. Every player may use ONE of them, once per match, for nothing.
+  // state.powers exists only once somebody has used one: { player: { id, turn, at } }. Never changed in place.
+  // One entry per power.does; w is the power as rules.json has it:
+  //   attack             it counts as an attack: not after step 2, and in step 1 it closes buying like any first attack
+  //   land(g, w, id)     refuses a land it cannot be used on;  without it the power needs no land
+  //   use(g, w, id, e)   does it and writes into the event e = { type: 'power', power, player, at } what happened; may return more events
+  const POWERS = {
+    // Rolls w.dice dice for every troop there that can be seen; w.need or more takes 1 health. Never takes the land, and never the last troop.
+    bomb: {
+      attack: true,
+      land(g, w, id) {
+        const { owner, troops } = g.terr(id), p = g.s.player, pact = pactOf(g.s, p, owner), foes = troops.filter((t) => visible(g.T, t));
+        if (owner == null || owner === p) g.no('power.rival', {}, 'Choose a land of a rival.');
+        if (pact) g.no('truce.holds', { player: g.s.players[owner].name, n: pact.left }, `You have a truce with ${g.s.players[owner].name}. Rounds left: ${pact.left}. Break it first to attack.`);
+        if (foes.reduce((n, t) => n + t.hp, 0) < 2) g.no('power.last', { territory: id }, `Only one hurt troop is left in ${g.name(id)}, and the last one always survives.`);
+      },
+      use(g, w, id, e) {
+        const t = g.touch(id), foe = t.owner, best = t.troops.filter((x) => visible(g.T, x)).sort(byWorth(g.T))[0];
+        const hits = t.troops.filter((x) => visible(g.T, x)).map((x) => {
+          const rolls = Array.from({ length: w.dice || 1 }, () => below(g.roll, 6) + 1);
+          return { troop: x.id, unit: x.unit, rolls, was: x.hp, hp: Math.max(0, x.hp - rolls.filter((r) => r >= w.need).length) };
+        });
+        if (hits.every((h) => !h.hp)) hits.find((h) => h.troop === best.id).hp = 1;      // the last one always survives
+        const now = new Map(hits.map((h) => [h.troop, h.hp]));
+        t.troops = t.troops.map((x) => (now.has(x.id) && now.get(x.id) !== x.hp ? Object.assign({}, x, { hp: now.get(x.id) }) : x)).filter((x) => x.hp > 0);
+        Object.assign(e, { enemy: foe, need: w.need, hits });
+        noOffersAfter(g, g.s.player, foe);
+        return hits.filter((h) => !h.hp).map((h) => ({ type: 'death', player: foe, at: id, troop: h.troop, unit: h.unit, reason: 'power' }));
+      },
+    },
+    // New troops on a land of the player with room for all of them. Before the attacks they act like bought ones, later they only guard.
+    troops: {
+      land(g, w, id) {
+        const t = g.terr(id);
+        if (t.owner !== g.s.player) g.no('power.yours', {}, 'Choose a land of yours.');
+        if (t.troops.length + w.troops.length > g.T.stack) g.no('power.room', { territory: id, n: w.troops.length }, `${g.name(id)} has no room for ${w.troops.length} more troops.`);
+      },
+      use(g, w, id, e) {
+        const p = g.s.player, { own } = sideOf(g.s, g.D, p);      // each army sends its own version of a troop
+        const made = w.troops.map((u) => Object.assign(g.newTroop(own[u] || u, p), g.s.phase === 'buy' && g.D.rules.freshActs ? {} : { acted: true }));
+        g.touch(id).troops.push(...made);
+        e.troops = made;
+      },
+    },
+    // Everyone back to full health, everywhere, and w.gives of each resource. It opens no buying: after the attacks the resources are for the next turn.
+    supply: {
+      use(g, w, id, e) {
+        e.healed = hurt(g);
+        for (const h of e.healed) g.edit(h.at, g.terr(h.at).troops.findIndex((t) => t.id === h.troop), { hp: h.hp });
+        g.pay(g.s.player, w.gives || {}, 1);
+      },
+    },
+  };
+  // Every damaged troop of the player whose turn it is, with the health it has when whole.
+  const hurt = (g) => g.D.ts.flatMap(({ id }) => (g.terr(id).owner !== g.s.player ? [] : g.terr(id).troops.filter((t) => t.hp < maxHpOf(g.T, t)).map((t) => ({ at: id, troop: t.id, hp: maxHpOf(g.T, t) }))));
+  // Refuses the power as a whole: none in this match, too early, already used, or an attack after the attacks.
+  function powerOpen(g, id) {
+    const { s, D } = g, w = D.rules.powers.find((x) => x.id === id);
+    if (!(D.rules.powerFrom > 0) || !D.rules.powers.length) g.no('power.off', {}, 'There are no powers in this match.');
+    if (!w) g.no('unknown', {}, `There is no power called "${id}".`);
+    if (s.powers && s.powers[s.player]) g.no('power.used', {}, 'You have used your power. It works once per match.');
+    if (s.turn < D.rules.powerFrom) g.no('power.early', { n: D.rules.powerFrom }, `You can use a power from round ${D.rules.powerFrom}.`);
+    if (POWERS[w.does].attack && s.phase === 'fortify') g.no('power.late', {}, 'Your attacks are over this turn. You can use this on your next turn.');
+    return w;
+  }
+  // For legal(): the powers this player can use right now, each with its lands ("at" is missing when it needs none).
+  function powersNow(state) {
+    const g = new Game(state), can = (f) => { try { f(); return true; } catch (e) { if (!e.code) throw e; return false; } }, out = [];
+    for (const { id } of g.D.rules.powers) if (can(() => powerOpen(g, id))) {
+      const w = g.D.rules.powers.find((x) => x.id === id), kind = POWERS[w.does];
+      if (!kind.land) { out.push({ id }); continue; }
+      const at = g.D.ts.map((t) => t.id).filter((t) => can(() => kind.land(g, w, t)));
+      if (at.length) out.push({ id, at });
+    }
+    return out;
+  }
+
   // ───────────────────────── the story of a match ─────────────────────────
   // state.story: small totals for the end of the match, and the news of the last round for "while you waited". It is written only here,
   // once for each action, from its events. No rule and no bot reads it, so it cannot change play. Never changed in place.
@@ -609,7 +692,7 @@
   //   kills: { troop: how many it destroyed }, for troops that still stand
   //   lands: lands of each player when the counting began, then after every round, and at the end
   //   caps: [[round, who took it, from whom, where]]
-  //   log: [{ t: round, p: who, by: whose turn it was, if not theirs, k: take | hold | shell | out | truce, ... }], no older than anybody's last turn; only what every player may know
+  //   log: [{ t: round, p: who, by: whose turn it was, if not theirs, k: take | hold | shell | power | out | truce, ... }], no older than anybody's last turn; only what every player may know
   const newStory = (n, since, late) => Object.assign({ since, of: Array.from({ length: n }, () => ({ caps: 0, won: 0, lost: 0, top: null })), kills: {}, lands: [], caps: [], log: [] }, late ? { late: true } : {});
   const when = (x, n) => x.t * n + (x.by == null ? x.p : x.by);      // turns in order
   const TOLD = new Set(['battle', 'round', 'death', 'capture', 'elimination', 'truce', 'turn', 'win', 'power']);
@@ -636,7 +719,7 @@
         const { p, unit } = who[h.by], k = kills[h.by] = (kills[h.by] || 0) + 1;
         if (!of[p].top || k > of[p].top.kills) of[p].top = { id: h.by, unit, kills: k };
       } break;
-      case 'power': who = {}; line = e.enemy == null ? null : log(e.player, 'shell', { at: e.at, e: e.enemy, n: 0 }); break;      // a commander power that hits a rival from afar
+      case 'power': who = {}; line = log(e.player, 'power', Object.assign({ w: e.power, n: 0 }, e.at ? { at: e.at } : {}, e.enemy == null ? {} : { e: e.enemy })); break;      // w: which commander power, n: whom it destroyed
       case 'death':
         delete kills[e.troop];
         if (e.player == null) break;
@@ -662,7 +745,7 @@
 
   // For the player whose turn it is: what happened since their last one, most important first. [{ k, p: who did it, at: [lands], me: true if it touches this player, ... }]
   //   lost (home: true if it is a capital, now: who holds it)   broken (a truce with this player)   held, shell (by: [players], n times, dead: own troops lost)
-  //   capital (e: from whom)   out (e: who)   grew (n more lands, has)   truce (e, w: accept | broken | over, left, r)
+  //   power (w: which one, e: whom it hit, if anybody, dead: how many of them)   capital (e: from whom)   out (e: who)   grew (n more lands, has)   truce (e, w: accept | broken | over, left, r)
   function recap(state, me) {
     const st = state.story, n = state.players.length, out = [];
     if (!st || state.phase === 'over' || state.player !== me) return out;
@@ -679,6 +762,7 @@
     const holds = news.filter((x) => x.k === 'hold' && x.e === me && owner(x.at) === me), shells = news.filter((x) => x.k === 'shell' && x.e === me && owner(x.at) === me), dead = (list) => list.reduce((a, x) => a + x.n, 0);
     if (holds.length) out.push({ k: 'held', rank: 3, me: true, by: uniq(holds.map((x) => x.p)), at: uniq(holds.map((x) => x.at)), n: holds.length, dead: dead(holds) });
     if (shells.length) out.push({ k: 'shell', rank: 4, me: true, by: uniq(shells.map((x) => x.p)), at: uniq(shells.map((x) => x.at)), n: shells.length, dead: dead(shells) });
+    for (const x of news) if (x.k === 'power' && x.p !== me) out.push(Object.assign({ k: 'power', rank: x.e === me ? 2.5 : 4.5, p: x.p, w: x.w, at: x.at ? [x.at] : [] }, x.e == null ? {} : { e: x.e, dead: x.n }, x.e === me ? { me: true } : {}));
     const caps = {};
     for (const x of news) if (x.k === 'take' && x.cap && !gone.some((y) => y.at === x.at)) caps[x.at] = caps[x.at] ? { p: x.p, e: caps[x.at].e } : { p: x.p, e: x.e };      // only from whom to whom in the end
     for (const id in caps) if (caps[id].e != null && caps[id].p !== caps[id].e) out.push({ k: 'capital', rank: 5, p: caps[id].p, e: caps[id].e, at: [id] });
@@ -838,7 +922,7 @@
   };
 
   function legal(state) {
-    const D = prep(state.data), T = D.T, p = state.player, side = sideOf(state, D, p), out = { phase: state.phase, buy: [], moves: [], trade: false, canEnd: state.phase !== 'over', truces: { offer: [], answer: [], end: [] } };
+    const D = prep(state.data), T = D.T, p = state.player, side = sideOf(state, D, p), out = { phase: state.phase, buy: [], moves: [], trade: false, canEnd: state.phase !== 'over', truces: { offer: [], answer: [], end: [] }, powers: [] };
     const step = state.phase, marching = step === 'buy' || step === 'fortify';      // buy = build and move, war = attack, fortify = move once more
     if (step === 'buy') {
       const res = state.players[p].res;
@@ -854,6 +938,7 @@
       else if (pactOf(state, p, q)) { if (step !== 'fortify' && !sum(breakLack(state, D, p))) out.truces.end.push(q); }
       else if (step === 'buy' && !offerOf(state, p, q) && !truceBar(state, D, p, q)) out.truces.offer.push(q);
     });
+    if (step !== 'over' && D.rules.powerFrom > 0 && state.turn >= D.rules.powerFrom && !(state.powers && state.powers[p])) out.powers = powersNow(state);
     if (step !== 'over') {
       const res = state.players[p].res, id = (t) => t.id;
       const offer = (m, able, room) => {
@@ -1121,6 +1206,15 @@
       g.pay(p, paid, -1); g.pay(q, paid, 1);
       setTruces(g, { pacts: s.truces.pacts.filter((x) => x !== pact), broke: Object.assign({}, s.truces.broke, { [p]: s.turn }) });
       tellTruce(g, 'broken', p, q, { paid });
+    },
+    // A commander power: "id" of rules.powers, and "at" the land it is used on, if it needs one.
+    power(g, a) {
+      const { s, D } = g, p = s.player, w = powerOpen(g, a.id), kind = POWERS[w.does], e = { type: 'power', power: w.id, player: p };
+      if (kind.land) { if (!has(D.at, a.at)) g.no('unknown', {}, `There is no territory "${a.at}".`); kind.land(g, w, a.at); e.at = a.at; }
+      if (kind.attack && s.phase === 'buy') ACTIONS.next(g);
+      s.powers = Object.assign({}, s.powers, { [p]: Object.assign({ id: w.id, turn: s.turn }, kind.land ? { at: a.at } : {}) });
+      g.events.push(e);
+      g.events.push(...(kind.use(g, w, a.at, e) || []));
     },
     // buy (build and move) -> war (attack as often as you like) -> fortify (move once more) -> next player
     next(g) {

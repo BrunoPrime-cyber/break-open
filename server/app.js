@@ -87,13 +87,14 @@ function createApp(opts = {}) {
   const view = makeView(engine);
   if (bots.use) bots.use(engine);
   const styles = bots.styles || [undefined];
-  const bot = (state, level, seed, truces) => bots.next(state, { level, seed, truces, style: styles[seed % styles.length] });
+  const bot = (state, level, seed, own) => bots.next(state, { level, seed, truces: own, powers: own, style: styles[seed % styles.length] });
   const key = crypto.createHash('sha256').update(opts.saveKey || saveKey()).digest();
   const dataId = sha(version).slice(0, 12); // a page with another id is out of date and reloads itself
   const known = {
     land: new Set([...data.realm.territories, ...data.world.territories].map((t) => t.id)),
     unit: new Set(engine.arm(data.troops, data.factions).units.map((u) => u.id)),
     faction: new Set(data.factions.map((f) => f.id)),
+    power: new Set((data.rules.powers || []).map((w) => w.id)),
   };
   const rooms = new Map();
   let closing = false;
@@ -422,7 +423,7 @@ function createApp(opts = {}) {
     let action = turns.pass();
     if (++seat.steps <= set.maxBotSteps) {
       try {
-        action = bot(view.blind(room.state, seat.player), room.settings.botLevel, room.botSeed + seat.player, !isHuman(seat)) || action; // bots see no more than people do, and never make or break a truce in a person's name
+        action = bot(view.blind(room.state, seat.player), room.settings.botLevel, room.botSeed + seat.player, !isHuman(seat)) || action; // bots see no more than people do, and never make or break a truce, or spend the one power, in a person's name
         return commit(room, play(room, seat.player, action));
       } catch (e) {
         set.log(`room ${room.code}: bot move ${JSON.stringify(action)} failed: ${e.message}`);
@@ -474,6 +475,7 @@ function createApp(opts = {}) {
         if (new Set(units).size !== units.length) throw new Refused('badMessage');
         return { type: a.type, from: oneOf(a.from, known.land), to: oneOf(a.to, known.land), units };
       }
+      case 'power': return Object.assign({ type: 'power', id: oneOf(a.id, known.power) }, a.at === undefined ? {} : { at: oneOf(a.at, known.land) });
       case 'truceOffer': case 'truceAccept': case 'truceRefuse': case 'truceBreak':
         if (!Number.isInteger(a.who) || a.who < 0 || a.who >= MAX_SEATS) throw new Refused('badMessage');
         return { type: a.type, who: a.who };
@@ -499,7 +501,7 @@ function createApp(opts = {}) {
       commit(room, { state: room.undo, events: [] });
       return { ok: true, v: room.v };
     }
-    const calm = ['buy', 'buyMany', 'trade', 'move'].includes(action.type); // no dice, nothing learned: may be taken back. A truce action never is: the other player counts on it
+    const calm = ['buy', 'buyMany', 'trade', 'move'].includes(action.type); // no dice, nothing learned: may be taken back. A truce action or a power never is: the others have seen it
     const was = room.state;
     try {
       r = play(room, seat.player, action);
