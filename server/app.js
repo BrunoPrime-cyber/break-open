@@ -101,6 +101,7 @@ function createApp(opts = {}) {
     const room = {
       code, status: 'lobby', settings: { map: 'realm', seats: 4, turnSecs: 180, botLevel: 'easy' }, homes: [], undo: null, seats: [], hostId: null, state: null, matchNo: 0, v: 0,
       touched: Date.now(), emptySince: Date.now(), holdUntil: 0, savedAt: 0, botTimer: null, botSeed: crypto.randomInt(2 ** 31), handed: new Map(), fault: null,
+      restoredAt: 0, heard: new Set(), // brought back from a save: when, and which phones have handed in theirs
     };
     room.clock = new turns.Clock((k) => guard(room, () => timeUp(room, k)));
     rooms.set(code, room);
@@ -217,14 +218,15 @@ function createApp(opts = {}) {
   // After every change each phone gets the whole match, encrypted with a key only the server has. After a restart
   // the phones hand it back. The random state is left out (a restored match gets new dice).
 
+  const SEAL = Buffer.from('break-open save 1');
   function seal(room) {
     const body = {
       at: Date.now(), code: room.code, v: room.v, matchNo: room.matchNo, status: room.status, settings: room.settings, hostId: room.hostId, homes: room.homes,
-      seats: room.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, hash: s.hash, player: s.player, open: s.open })),
+      seats: room.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, hash: s.hash, player: s.player, open: s.open, done: [...s.done.keys()].slice(-3) })),
       state: room.state ? view.pack(room.state) : null,
     };
     const iv = crypto.randomBytes(12);
-    const c = crypto.createCipheriv('aes-256-gcm', key, iv).setAAD(Buffer.from(dataId));
+    const c = crypto.createCipheriv('aes-256-gcm', key, iv).setAAD(SEAL);
     const text = Buffer.concat([c.update(zlib.deflateRawSync(JSON.stringify(body), { level: 3 })), c.final()]);
     return Buffer.concat([iv, c.getAuthTag(), text]).toString('base64url');
   }
@@ -232,7 +234,7 @@ function createApp(opts = {}) {
   function unseal(save) {
     try {
       const b = Buffer.from(save, 'base64url');
-      const d = crypto.createDecipheriv('aes-256-gcm', key, b.subarray(0, 12), { authTagLength: 16 }).setAAD(Buffer.from(dataId)).setAuthTag(b.subarray(12, 28));
+      const d = crypto.createDecipheriv('aes-256-gcm', key, b.subarray(0, 12), { authTagLength: 16 }).setAAD(SEAL).setAuthTag(b.subarray(12, 28));
       return JSON.parse(zlib.inflateRawSync(Buffer.concat([d.update(b.subarray(28)), d.final()]), { maxOutputLength: 8 * 1024 * 1024 }).toString('utf8'));
     } catch (e) {
       throw new Refused('gone', 410);
@@ -244,26 +246,51 @@ function createApp(opts = {}) {
     const b = unseal(save);
     if (!b.seats.some((s) => s.hash === hash)) throw new Refused('noSeat', 403);
     if (b.at < Date.now() - set.saveDays * 86400e3) throw new Refused('gone', 410);
+    const state = b.state ? revive(b) : null;
     let room = rooms.get(b.code);
     if (room) {
-      getSeat(room, hash);
-      // Several phones come back with saves of different age: for a few seconds the newest one wins.
-      if (Date.now() >= room.holdUntil || b.at <= room.savedAt) return room;
+      if (!isNewer(room, b, hash)) { getSeat(room, hash); return room; }
       room.clock.stop();
+      for (const s of room.seats) if (!b.seats.some((x) => x.id === s.id)) endStream(s, 'removed');
     } else {
       if (rooms.size >= set.maxRooms) throw new Refused('busy', 409);
       room = newRoom(b.code);
+      room.restoredAt = Date.now();
+      room.heard.add(hash);
       room.holdUntil = Date.now() + set.restoreMs;
       setTimeout(() => guard(room, () => { room.holdUntil = 0; follow(room); broadcast(room); }), set.restoreMs + 5).unref();
     }
     const streams = new Map(room.seats.map((s) => [s.id, s.stream]));
     Object.assign(room, { savedAt: b.at, v: Math.max(room.v, b.v), matchNo: b.matchNo, status: b.status, settings: b.settings, hostId: b.hostId, homes: b.homes, undo: null });
-    room.state = b.state ? view.unpack(b.state, freshState(b.seats, b.settings.map, b.homes)) : null;
-    room.seats = b.seats.map((s) => ({ ...s, stream: streams.get(s.id) || null, goneAt: Date.now(), away: false, done: new Map() }));
+    room.state = state;
+    room.seats = b.seats.map((s) => ({ ...s, stream: streams.get(s.id) || null, goneAt: Date.now(), away: false, done: new Map((s.done || []).map((id) => [id, true])) }));
     for (const s of room.seats) if (s.stream) s.stream.seat = s;
     follow(room);
     broadcast(room);
     return room;
+  }
+
+  // The phones come back with saves of different age, some of them late. The newest one wins, unless the match has gone past
+  // it by now. Only the first save of each phone counts, so nobody can keep an old one and turn back time with it.
+  function isNewer(room, b, hash) {
+    if (!room.restoredAt || room.heard.has(hash)) return false;
+    room.heard.add(hash);
+    if (b.at <= room.savedAt) return false;
+    return Date.now() < room.holdUntil || (b.at <= room.restoredAt && progress(b) >= progress(room));
+  }
+  const progress = (r) => r.matchNo * 1e6 + (r.state ? r.state.turn * 10 + r.state.player : 9e5); // after a match comes the lobby again
+
+  // The state of a save. A new version of the game may have gone live since: the match goes on if every land and troop in it still exists.
+  function revive(b) {
+    try {
+      const state = view.unpack(b.state, freshState(b.seats, b.settings.map, b.homes));
+      engine.legal(state);
+      state.players.forEach((_, p) => view.forPlayer(state, p));
+      return state;
+    } catch (e) {
+      set.log(`room ${b.code}: this version cannot play the saved match:`, e.message);
+      throw new Refused('gone', 410);
+    }
   }
 
   const players = (seats) => seats.filter((s) => s.player >= 0).sort((a, b) => a.player - b.player).map((s) => ({ name: s.name, color: s.color, bot: s.hash === null }));
@@ -431,6 +458,8 @@ function createApp(opts = {}) {
     }
   }
 
+  const remember = (seat, id) => { seat.done.set(id, true); if (seat.done.size > 50) seat.done.delete(seat.done.keys().next().value); };
+
   function onAct(room, seat, b) {
     const id = text(b.id);
     if (seat.done.has(id)) return { ok: true, again: true, v: room.v }; // the same message, sent twice after a lost answer
@@ -443,7 +472,7 @@ function createApp(opts = {}) {
     let r;
     if (action.type === 'undo') {
       if (!room.undo) throw new Refused('noUndo', 409);
-      seat.done.set(id, true);
+      remember(seat, id);
       commit(room, { state: room.undo, events: [] });
       return { ok: true, v: room.v };
     }
@@ -458,8 +487,7 @@ function createApp(opts = {}) {
       }
       throw ofEngine(e);
     }
-    seat.done.set(id, true);
-    if (seat.done.size > 50) seat.done.delete(seat.done.keys().next().value);
+    remember(seat, id);
     commit(room, r, calm ? was : null);
     return { ok: true, v: room.v };
   }
@@ -489,6 +517,7 @@ function createApp(opts = {}) {
       vacate(room, seat);
     } else {
       if (seat.id !== room.hostId) throw new Refused('hostOnly', 403);
+      if (Date.now() < room.holdUntil) throw new Refused('comingBack', 409);
       if (b.op === 'settings') {
         if (room.status !== 'lobby') throw new Refused('running');
         changeSettings(room, b.settings);
@@ -603,7 +632,7 @@ function createApp(opts = {}) {
       follow(room);
       broadcast(room);
     }));
-    if (Date.now() < room.holdUntil) write(seat, { t: 'offer' }); // a match being brought back: ask for this phone's save too
+    if (room.restoredAt && !room.heard.has(hash)) write(seat, { t: 'offer' }); // the match was brought back: ask for this phone's save too, it may be newer
     follow(room);
     broadcast(room);
   }

@@ -101,7 +101,7 @@
         store.setItem(`${slot}.save`, m.save);
       } else if (m.t === 'offer') {
         const save = store.getItem(`${slot}.save`);
-        if (save) call('restore', { save }, seat.token).catch(() => {});
+        if (save) sure('restore', { save }, seat.token, 20000).catch(() => {});
       } else if (m.t === 'view') {
         if (m.game) {
           m.game.endsAt = Date.now() + m.game.msLeft; // by this phone's own clock
@@ -130,8 +130,7 @@
       if (!r.ok || !String(r.headers.get('content-type')).startsWith('text/event-stream')) {
         let b = {};
         try { b = await r.json(); } catch (e) { /* the host's own waking-up page */ }
-        if (b.code === 'err.online.noRoom') return bringBack(mine);
-        if (b.code === 'err.online.noSeat') onMessage({ t: 'bye', reason: 'removed' });
+        if (b.code === 'err.online.noRoom' || b.code === 'err.online.noSeat') return bringBack(mine, b.code);
         return;
       }
       const reader = r.body.getReader();
@@ -152,15 +151,15 @@
       }
     }
 
-    // The server restarted and forgot the room: hand it our sealed copy.
-    async function bringBack(mine) {
+    // The server restarted and forgot the room, or got it back from a phone whose copy is older than our seat: hand it our sealed copy.
+    async function bringBack(mine, code) {
       const save = store.getItem(`${slot}.save`);
       try {
-        if (!save) throw problem('gone', 'gone');
+        if (!save) throw problem(code, 'gone');
         await call('restore', { save }, seat.token);
         tries = 0;
       } catch (e) {
-        if (mine === run && !e.lost && e.code !== 'err.online.tooFast') onMessage({ t: 'bye', reason: 'gone' });
+        if (mine === run && !e.lost && e.code !== 'err.online.tooFast') onMessage({ t: 'bye', reason: e.code === 'err.online.noSeat' ? 'removed' : 'gone' });
       }
     }
 
