@@ -14,6 +14,7 @@
    Feel.dice(rolls, element, {color, hold}) -> Promise once they lie still. rolls: [4, 6] or the hits of a round;
        each die ends on exactly the number given. With need/hit, dice that hit are ringed and the others dim.
    Feel.stage(box, {...})  the battle screen's own effects, see there.
+   Feel.moment(host, {...})  a capital won or lost, over the whole screen.
    Feel.clear()   Feel.calm = true|false|null (null follows the phone)   Feel.buzz = true|false   (both remembered)  */
 (function (root) {
   'use strict';
@@ -331,6 +332,19 @@
     };
   }
 
+  /* ---------- a capital changes hands: the whole screen, for a moment ----------
+     Feel.moment(host, {won, from, to: css colours, ink: colour of the star on "to", title, text, have, all, button}) -> Promise, resolves with a tap or by itself */
+  function moment(host, o) {
+    const pic2 = root.Icons.svg('capital', { size: 96 }), coin = (cls, c, i) => `<span class="coin ${cls}" style="background:${c};color:${i || '#fff'}">${pic2}</span>`, d = doc.createElement('div');
+    d.className = `moment ${o.won ? 'won' : 'lost'}${calm() ? ' still' : ''}`; d.setAttribute('role', 'alertdialog'); d.setAttribute('aria-label', o.title); d.style.setProperty('--to', o.to);
+    let rays = ''; for (let i = 0; i < 12; i++) rays += `<path d="M100 100 92.500 0h15z" transform="rotate(${i * 30} 100 100)"/>`;
+    d.innerHTML = `<div class="show">${o.won ? `<svg class="rays" viewBox="0 0 200 200" aria-hidden="true">${rays}</svg>` : ''}${coin('new', o.to, o.ink)}${o.won ? coin('old', o.from, o.fromInk) : coin('old l', o.from, o.fromInk) + coin('old r', o.from, o.fromInk)}</div>
+      <h2>${o.title}</h2><p>${o.text}</p><div class="tally" aria-label="${o.have} of ${o.all} capitals">${Array.from({ length: o.all }, (_, i) => `<span class="${i < o.have ? 'on' : ''}${o.won && i === o.have - 1 ? ' fresh' : ''}">${root.Icons.svg('capital', { size: 26 })}</span>`).join('')}<b>${o.have} of ${o.all} capitals</b></div><button class="btn">${o.button || 'Go on'}</button>`;
+    host.appendChild(d); say(o.won ? 'capital' : 'loss'); feel(o.won ? 'capital' : 'warning');
+    const t0 = Date.now(), b = d.querySelector('button'); b.focus({ preventScroll: true });
+    return new Promise(ok => { let over = false; const close = () => { if (over) return; over = true; clearTimeout(t); d.classList.add('gone'); setTimeout(() => d.remove(), calm() ? 0 : 180); ok(); }, t = setTimeout(close, o.won ? 5000 : 10000); d.addEventListener('click', e => { e.stopPropagation(); if (Date.now() - t0 > 450) close(); }); });
+  }
+
   /* ---------- sound and vibration ---------- */
   const say = (name, o) => (root.Sound ? root.Sound.play(name, o) : false);
   const PULSE = { hit: 14, loss: [24, 30, 40], capture: [18, 40, 30], capital: [30, 50, 30, 50, 80], promotion: [10, 40, 16], dice: 10, warning: [40, 60, 40], turn: 20, buy: 8 };
@@ -398,7 +412,7 @@
   root.Feel = {
     setup(o) { Object.keys(set).forEach(k => { if (o && o[k] !== undefined) set[k] = o[k]; }); },
     play(ev, el, o) { try { return play(ev, el, o); } catch (e) { root.Feel.error = String(e && e.stack || e); return Promise.resolve(); } }, // an effect must never stop the game
-    dice, stage, clear() { fxs.slice().forEach(end); },
+    dice, stage, moment, clear() { fxs.slice().forEach(end); },
     get calm() { return calm(); }, set calm(v) { calmPick = v == null ? null : !!v; save(); },
     get buzz() { return buzz; }, set buzz(v) { buzz = !!v; save(); if (!buzz && root.navigator.vibrate) root.navigator.vibrate(0); },
     get canBuzz() { return !!(root.navigator && root.navigator.vibrate); }, get busy() { return fxs.length; },
