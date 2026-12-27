@@ -71,7 +71,8 @@ const $ = id => document.getElementById(id), KEY = 'breakopen.match.2', PREF = '
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode: plays on, but is not remembered */ } }, del(k) { try { localStorage.removeItem(k); } catch (e) { /* nothing to remove */ } } };
 const NAMES = ['You', 'Osk', 'Verra', 'Dunmore', 'Ilse'], STYLES = ['raider', 'builder', 'capital', 'opportunist'];
 const MAPS = { realm: { data: DATA.realm, name: 'Six Realms', note: 'Fits your screen' }, world: { data: DATA.world, name: 'The World', note: 'Wider, needs zoom' } };
-const pick = Object.assign({ map: 'realm', rivals: 3, level: 'easy' }, store.get(PREF));
+const pick = Object.assign({ map: 'realm', rivals: 3, level: 'easy' }, store.get(PREF)), ARMIES = DATA.factions, TROOPS = Engine.arm(DATA.troops, ARMIES);     // TROOPS: the six and every army's own version
+const armyOf = id => ARMIES.find(f => f.id === id) || ARMIES[0], armySeg = (now, attrs) => `<div class="seg armies">${ARMIES.map(f => `<button ${attrs} data-v="${f.id}" aria-pressed="${armyOf(now) === f}">${Icons.svg(f.id, { size: 22 })}${f.name}</button>`).join('')}</div>${WarUI.armyCard(armyOf(now), true)}`;
 const LIVE = '';     // set by the build for the copy that cannot connect: a link to the online version
 let me = 0, run = 0, match = null, view = 'setup', first = false;                 // match = {map, level, state}: what gets saved
 
@@ -85,6 +86,7 @@ function card() {
     <li><b>Goal:</b> every player has one capital. Take them all to win. After round ${R.turnLimit}, most points wins.</li></ul>
     <ol class="three"><li><b>Build and move.</b> Buy troops and move them, in any order. Buying ends at your first attack.</li><li><b>Attack.</b> Drag an army onto an enemy. If it wins, it can go on and attack again.</li><li><b>Fortify.</b> Move troops to guard what you took. Then end your turn.</li></ol>
     <ul class="how"><li><b>If you lose your capital</b> you are not out. You lose its income, but you can still buy troops on any land you own and take it back.</li>
+    <li><b>Armies:</b> everyone picks one of three. Each has one strength, one weakness, and one troop nobody else has. Tap a rival’s land to see theirs.</li>
     <li><b>Cities</b> pay 2 and heal the troops in them. Other lands pay 1.</li>
     <li><b>Limits:</b> up to ${DATA.troops.stack} troops on each land, and one must stay behind.</li>
     <li><b>Oil:</b> each Tank burns 1 oil per attack, each Aircraft 1 per bombing.</li></ul><button class="go stick" data-go="${first ? 'start' : 'back'}">${first ? 'Start the match' : 'Got it'}</button>`
@@ -92,7 +94,8 @@ function card() {
     <fieldset><legend>Map</legend>${seg('map', Object.entries(MAPS).map(([k, m]) => [k, m.name, m.note]))}</fieldset>
     <fieldset><legend>Rivals</legend>${seg('rivals', [[2, '2'], [3, '3'], [4, '4']])}</fieldset>
     <fieldset><legend>Rivals play</legend>${seg('level', [['easy', 'Easy', 'Start here'], ['normal', 'Normal', 'Much tougher']])}</fieldset>
-    <button class="${saved ? 'alt' : 'go'}" data-go="new">Start new match</button>${window.Online ? '<button class="alt" data-go="online">Play with friends</button>' : LIVE}<button class="alt" data-go="how">How to play</button>`;
+    <fieldset><legend>Your army</legend>${armySeg(pick.faction, 'data-set="faction"')}</fieldset>
+    <button class="${saved ? 'alt' : 'go stick'}" data-go="new">Start new match</button>${window.Online ? '<button class="alt" data-go="online">Play with friends</button>' : LIVE}<button class="alt" data-go="how">How to play</button>`;
   $('card').scrollTop = 0;
 }
 function home() { run++; me = 0; view = 'setup'; paint(MAPS[pick.map].data); card(); $('start').hidden = false; Sound.bed(false); }
@@ -112,7 +115,7 @@ const extra = () => `<div class="extra"><button data-go="sound">${Sound.muted ? 
 /* sound: your own actions in full, rivals only when they touch you */
 let lastBuy = 0;
 function hear(ev) {
-  const say = (n, o) => Sound.play(n, o), unit = id => DATA.troops.units.find(u => u.id === id);
+  const say = (n, o) => Sound.play(n, o), unit = id => TROOPS.units.find(u => u.id === id);
   for (const e of ev) {
     if (e.type === 'battle') Feel.play(Object.assign({}, e), null, { silent: true });     // only teaches Feel which troop is which
     else if (e.type === 'buy' && e.player === me) { if (Date.now() - lastBuy > 150) say('buy'); lastBuy = Date.now(); }
@@ -124,8 +127,8 @@ function hear(ev) {
 function begin(m) {
   const id = ++run, live = () => id === run;                 // a match you left must not write into the next one
   match = m; const old = $('game'), box = document.createElement('div'); box.id = 'game'; old.replaceWith(box); $('start').hidden = true; const map = DATA_MAP(), s = m.state;
-  Feel.setup({ troops: DATA.troops, map, me: 0, color: o => o == null ? null : s.players[o].color });
-  window.ui = WarUI.connect(box, Engine, s, { map, troops: DATA.troops, rules: s.data.rules, me: 0, extra,
+  Feel.setup({ troops: TROOPS, map, me: 0, color: o => o == null ? null : s.players[o].color });
+  window.ui = WarUI.connect(box, Engine, s, { map, troops: TROOPS, factions: ARMIES, rules: s.data.rules, me: 0, extra,
     bot: q => Bots.next(q, { level: m.level, style: STYLES[(q.player + m.salt) % 4], seed: m.salt }),
     onState: q => { if (!live()) return; match.state = q; store.set(KEY, match); }, onEvents: ev => { if (live()) hear(ev); },
     onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el),
@@ -136,7 +139,7 @@ function begin(m) {
 }
 function fresh() {
   const n = +pick.rivals + 1, seed = Math.floor(Math.random() * 1e9), rules = Object.assign({}, R, { capitalsToWin: n }), sets = DATA.starts[pick.map][n], homes = sets[seed % sets.length], m = MAPS[pick.map].data;
-  const state = Engine.newGame({ map: Object.assign({}, m, { territories: m.territories.map(t => Object.assign({}, t, { capital: homes.includes(t.id) })) }), troops: DATA.troops, rules, seed, players: NAMES.slice(0, n).map((name, i) => ({ name, color: WarUI.PALETTE[i], bot: i > 0 })) });
+  const state = Engine.newGame({ map: Object.assign({}, m, { territories: m.territories.map(t => Object.assign({}, t, { capital: homes.includes(t.id) })) }), troops: DATA.troops, factions: ARMIES, rules, seed, players: NAMES.slice(0, n).map((name, i) => ({ name, color: WarUI.PALETTE[i], bot: i > 0, faction: (i ? ARMIES[Math.floor(Math.random() * ARMIES.length)] : armyOf(pick.faction)).id })) });
   const seats = []; homes.forEach(id => { seats[state.territories[id].owner] = id; });
   begin({ map: pick.map, homes: seats, level: pick.level, salt: seed % 1000, state });
 }
@@ -150,8 +153,8 @@ document.addEventListener('click', e => {
   else if (go === 'sound') { Sound.setMuted(!Sound.muted); b.textContent = Sound.muted ? 'Turn sound on' : 'Turn sound off'; if (!Sound.muted) Sound.bed(true); }
 });
 /* what online.js needs from this page */
-window.App = { $, store, pick, seg, paint, MAPS, R, hear, extra, home,
-  as(p) { me = p; }, card(html) { const c = $('card'), a = document.activeElement, id = a && c.contains(a) ? a.id : '', at = id ? a.selectionStart : 0; if (c._html !== html) { c._html = html; c.innerHTML = html; const n = id && $(id); if (n) { n.focus(); try { n.setSelectionRange(at, at); } catch (e) { /* not a text box */ } } } $('start').hidden = false; }, hide() { $('start').hidden = true; },
+window.App = { $, store, pick, seg, paint, MAPS, R, ARMIES, TROOPS, armyOf, armySeg, hear, extra, home,
+  keep() { store.set(PREF, pick); }, as(p) { me = p; }, card(html) { const c = $('card'), a = document.activeElement, id = a && c.contains(a) ? a.id : '', at = id ? a.selectionStart : 0; if (c._html !== html) { c._html = html; c.innerHTML = html; const n = id && $(id); if (n) { n.focus(); try { n.setSelectionRange(at, at); } catch (e) { /* not a text box */ } } } $('start').hidden = false; }, hide() { $('start').hidden = true; },
   box() { run++; const box = document.createElement('div'); box.id = 'game'; $('game').replaceWith(box); return box; },
   matchMap(name, homes, colors) { const m = MAPS[name].data; return Object.assign({}, m, { territories: m.territories.map(t => { const p = homes.indexOf(t.id); return Object.assign({}, t, { capital: p >= 0 }, p >= 0 ? { founder: p, flag: colors[p] } : {}); }) }); } };
 /* a saved match survives closing the page, and a new version of the page */

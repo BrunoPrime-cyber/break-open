@@ -168,3 +168,21 @@
     '<path fill="none" stroke="currentColor" stroke-width="1.3" d="M2.600 10 9.900 16.500M8.300 10l2.200 5M15.700 10l-2.200 5M21.400 10l-7.300 6.500"/>' + P('M12 13.200a2.100 2.100 0 1 1 0 4.200 2.100 2.100 0 0 1 0-4.200zM9.200 18h5.600l.6 3.200h-1.700l-.3 2.300h-2.800l-.3-2.300H8.600z'));
   I.add('strike', P('M12 1.500l2 5.600 5.200-3-2.600 5.300 5.900 1.500-5.700 2 3.200 5.100-5.500-2.400L12 22l-2.500-6.400L4 18l3.200-5.100-5.700-2 5.900-1.500L4.800 4.100l5.200 3z'));
 })(window.Icons);
+
+/* the three armies: their emblems and their signature troops. An army's emblem is only used on its card; a player's own shape stays the one above. */
+(function (I) {
+  const P = d => `<path fill="currentColor" fill-rule="evenodd" d="${d}"/>`, dot = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor"/>`;
+  // nine dots in a square, joined by thin lines, the middle one larger
+  I.add('lattice', '<path fill="none" stroke="currentColor" stroke-width="1.3" d="M4 4h16v16H4zM4 12h16M12 4v16"/>' + [4, 12, 20].map(x => [4, 12, 20].map(y => dot(x, y, x === 12 && y === 12 ? 4 : 2.6)).join('')).join(''));
+  // three rounded swells, each wider than the one on top
+  I.add('groundswell', P('M8 7.500C8 1.700 16 1.700 16 7.500zM4.800 14.500c0-6.700 14.400-6.700 14.400 0zM1 22c0-7.300 22-7.300 22 0z'));
+  // one owl feather, tip up, notched along its edge
+  I.add('hush', P('M20.500 1.200C11.500 2 5.400 7.800 5.300 15.600L2.200 21.900l1.900.9 2.700-5.200c2.500.2 4.900-.4 6.900-1.500l-2-1.200 3.900-.2c1.300-1.100 2.300-2.400 3.100-3.800l-2.300-.5 3.200-1.500c1.100-2.700 1.400-5.500.9-7.700zM8.200 14.200 15.600 6.400l.8.8-7.300 8.200z'));
+  // Fortress Tank: a tank with a battlement for a turret and plates over its wheels
+  I.add('FTK', P('M4.200 10.600V3h2.300v1.900h2V3h2.400v1.900h2V3h2.300v2.700H23v2.500h-7.800v2.400zM1.200 13.900l2-2.300h17.600l2 2.300zM1.200 14.900h21.600v2.500H1.200zM2.200 18.400h19.600c0 1.900-1.200 3.200-2.900 3.200H5.100c-1.700 0-2.900-1.300-2.900-3.200z'));
+  // Mortar Team: a short tube on two legs, a shell just out of it
+  I.add('MOR', P('M3.900 17.100 11.200 5.500l4.100 2.600L8 19.700zM1.200 20.600h11v2.400h-11zM12.900 12.900l1.800-1.200 6.500 11.300h-2.500zM16.200 5.300l1.700-3.200L21.300.6l.3 3.700-2.600 2.700z'));
+  // Night Jumpers: a wing-shaped canopy, the soldier already firing
+  I.add('NJP', P('M.8 8.200C3.600 3.200 7.600 1 12 1s8.400 2.200 11.200 7.200l-3.300 1.100C17.700 7.500 15 6.600 12 6.600s-5.700.9-7.900 2.700z') + '<path fill="none" stroke="currentColor" stroke-width="1.300" d="M3 9l7 6.200M9 7l1.700 6.500M15 7l-1.700 6.500M21 9l-7 6.200"/>' +
+    P('M12 12.600a2.200 2.200 0 1 1 0 4.400 2.200 2.200 0 0 1 0-4.400zM9 17.700h6l.5 2.200H23v1.500h-7.300l.3 2H8zM1 19.100l5 1.100-5 1.100z'));
+})(window.Icons);

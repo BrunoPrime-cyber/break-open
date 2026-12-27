@@ -46,7 +46,7 @@
 
   /* ---------- look-ups shared by all parts ---------- */
   function makeBook(o) {
-    const units = {}; o.troops.units.forEach((u, i) => { units[u.id] = u; u._i = i; });
+    const units = {}; o.troops.units.forEach((u, i) => { units[u.id] = u; u._i = u.base ? units[u.base]._i + .5 : i; });
     const lands = {}; o.map.territories.forEach(t => { lands[t.id] = t; });
     const book = {
       map: o.map, troops: o.troops, rules: o.rules || {}, me: o.me || 0, units, lands, state: null, legal: null,
@@ -56,6 +56,11 @@
       name: p => p == null ? 'Nobody' : p === book.me ? 'You' : READ.players(book.state)[p].name,
       vars: p => { const c = book.color(p); return `--pc:${c};--pi:${inkOn(c)};--pd:${mix(c, '#101A20', .42)}`; },
       land: id => READ.land(book.state, id) || { owner: null, troops: [] },
+      /* armies (factions): what player p has instead of the common troops and prices. Without an army: the plain six. */
+      army: p => (p == null ? null : (o.factions || []).find(f => f.id === (READ.players(book.state)[p] || {}).faction)) || null,
+      base: id => (units[id] || {}).base || id,
+      list: p => { const a = book.army(p); return o.troops.units.filter(u => !u.base).map(u => a && a.troop.base === u.id ? units[a.troop.id] : u); },
+      price: u => { const c = Object.assign({}, book.unit(u).cost), more = ((book.army(book.me) || {}).cost || {})[u] || {}; for (const r in more) c[r] = (c[r] || 0) + more[r]; return c; },
       cost: u => RES.map(r => [r, (book.unit(u).cost || {})[r] || 0]).filter(x => x[1]),
       costSum: u => book.cost(u).reduce((a, x) => a + x[1], 0) || 1,
       rank: xp => { const r = o.troops.ranks || []; let k = 0; r.forEach((q, i) => { if ((xp || 0) >= q.xp) k = i; }); return k; },
@@ -77,9 +82,9 @@
         const T = book.land(from).troops, worth = id => { const t = T.find(q => q.id === id); return t ? book.costSum(t.unit) * 10 + t.hp : 0; };
         const ids = m.units.slice().sort((a, b) => worth(b) - worth(a)), go = ids.slice(0, m.max == null ? ids.length : m.max);
         if (m.needs && m.needs.length && go.length && !go.some(i => m.needs.includes(i))) go[go.length - 1] = ids.find(i => m.needs.includes(i));
-        /* guns cannot hold land: unless the player picks otherwise, one fighter stays with them */
+        /* guns cannot hold land: unless the player picks otherwise, one fighter stays with them. An army that may leave nobody behind still keeps one in a capital. */
         const fights = i => book.unit(T.find(q => q.id === i).unit).capture !== false, stay = T.filter(q => !go.includes(q.id));
-        if (kind !== 'strike' && stay.length && !stay.some(q => fights(q.id)) && go.filter(fights).length > 1) go.splice(go.lastIndexOf(go.filter(fights).pop()), 1);
+        if (kind !== 'strike' && (stay.length ? !stay.some(q => fights(q.id)) : book.lands[from].capital) && go.filter(fights).length > 1) go.splice(go.lastIndexOf(go.filter(fights).pop()), 1);
         return go;
       },
       most: (from, to, kind) => { const m = (book.targets(from)[to] || {})[kind]; return m ? (m.max == null ? m.units.length : m.max) : 0; }
@@ -111,6 +116,10 @@
   /* one troop in one glance: its role, its one ability, whom it beats and who beats it */
   const foes = (book, ids, cls) => ids.map(i => `<span class="g ${cls}">${Icons.svg(i, { size: 22, title: book.unit(i).name })}</span>`).join('');
   const points = (u, book) => `<div class="pw"><p><b>${esc(u.role)}.</b> ${esc(u.power)}</p><div class="vs"><span>Beats</span>${foes(book, u.strong || [], 'w')}<span>Loses to</span>${foes(book, u.weak || [], 'l')}</div></div>`;
+  /* an army in three lines: what it does better, what it does worse, and the one troop only it has */
+  const armyCard = (f, chosen) => !f ? '' : `<div class="army">${chosen ? `<h4>${esc(f.line)}</h4>` : `<h4>${Icons.svg(f.id, { size: 24 })}<span><b>${esc(f.name)}</b>${esc(f.line)}</span></h4>`}
+      <p class="good">${Icons.svg('plus', { size: 15 })}<span><b>Strong:</b> ${esc(f.strong)}</span></p><p class="bad">${Icons.svg('minus', { size: 15 })}<span><b>Weak:</b> ${esc(f.weak)}</span></p><p>${Icons.svg(f.troop.id, { size: 19 })}<span><b>${esc(f.troop.name)}:</b> ${esc(f.troop.short)}</span></p></div>`;
+  const onlyYours = u => u.base ? '<small class="own">Only yours</small>' : '';
   const tab = (book, owner, title, extra) => `<header class="tab" style="${book.vars(owner)}"><h2>${owner == null ? '' : Icons.emblemSvg(owner, 16)}<span>${esc(title)}</span>${extra || ''}</h2><button class="x" data-do="close" aria-label="Close">${Icons.svg('close', { size: 20 })}</button></header>`;
 
   /* ================================================================== MAP
@@ -315,8 +324,8 @@
     const caps = p => book.map.territories.filter(t => t.capital && book.land(t.id).owner === p).length;
     return `<div class="who" style="${book.vars(cur)}"><div class="now">${Icons.emblemSvg(cur, 18)}<b>${cur === book.me ? 'Your turn' : esc(P[cur].name) + '’s turn'}</b></div>
       <div class="rnd">Round ${READ.round(s)}${lim ? ' of ' + lim : ''}${book.online ? '<span class="clk"></span>' : ''}</div></div>
-      <div class="race" aria-label="Capitals held">${P.map((p, i) => `<span class="pl${i === cur ? ' cur' : ''}${p.out || p.alive === false ? ' out' : ''}" style="${book.vars(i)}" aria-label="${esc(book.name(i))}: ${count(caps(i), 'capital')}">${Icons.emblemSvg(i, 14)}<b>${caps(i)}</b></span>`).join('')}
-      <span class="goal">${Icons.svg('capital', { size: 16 })}${'Take all ' + book.map.territories.filter(t => t.capital).length + ' capitals'}</span></div>
+      ${book.army(book.me) ? '<button class="race" data-do="armies" aria-label="Capitals held. Tap to see every army.">' : '<div class="race" aria-label="Capitals held">'}${P.map((p, i) => `<span class="pl${i === cur ? ' cur' : ''}${p.out || p.alive === false ? ' out' : ''}" style="${book.vars(i)}" aria-label="${esc(book.name(i))}: ${count(caps(i), 'capital')}">${Icons.emblemSvg(i, 14)}<b>${caps(i)}</b></span>`).join('')}
+      <span class="goal">${Icons.svg('capital', { size: 16 })}${'Take all ' + book.map.territories.filter(t => t.capital).length + ' capitals'}</span>${book.army(book.me) ? '</button>' : '</div>'}
       <button class="bank" data-do="trade" aria-label="Your resources: ${esc(words(R) || 'nothing')}. Open trading.">${RES.map(r => `<span>${Icons.svg(r, { size: 20 })}<b>${R[r] || 0}</b>${inc && inc[r] ? `<i class="${inc[r] < 0 ? 'less' : ''}">${inc[r] > 0 ? '+' : '−'}${Math.abs(inc[r])}</i>` : ''}</span>`).join('')}</button>`;
   }
   function bottomBar(book, o) {
@@ -366,19 +375,19 @@
       go = src.length ? `<h3>Attack from</h3><div class="gos">${src.map(q => { const crew = book.crew(q.id, id, 'attack'); return `<button class="go attack" data-do="order" data-from="${q.id}" data-to="${id}" style="${book.vars(book.me)}"><b>${pct(ui.odds(q.id, id, crew))}</b><span>${esc(q.name)}, ${count(crew.length, 'troop')}</span></button>`; }).join('')}</div>` + shells : shells || `<p class="quiet">${book.state.phase === 'fortify' ? 'You have finished attacking this turn.' : 'None of your troops can reach it now.'}</p>`;
     }
     const buyable = mine && book.mine() && !book.buyClosed && ui.places().includes(id) && book.free(id) > 0;
-    return tab(book, L.owner, t.name, (t.capital ? Icons.svg('capital', { size: 20, title: 'Capital' + (t.city ? ': ' + t.city : ''), cls: 'capm' }) : '') + `<small>${t.capital && t.founder != null ? (t.founder === book.me ? 'Your home capital' : 'Capital of ' + esc(book.name(t.founder))) + (L.owner !== t.founder ? ', held by ' + esc(L.owner === book.me ? 'you' : book.name(L.owner)) : '') : L.owner == null ? 'No owner' : mine ? 'Yours' : esc(book.name(L.owner))}</small>`) +
+    return tab(book, L.owner, t.name, (t.capital ? Icons.svg('capital', { size: 20, title: 'Capital' + (t.city ? ': ' + t.city : ''), cls: 'capm' }) : '') + `<small>${t.capital && t.founder != null ? (t.founder === book.me ? 'Your home capital' : 'Capital of ' + esc(book.name(t.founder))) + (L.owner !== t.founder ? ', held by ' + esc(L.owner === book.me ? 'you' : book.name(L.owner)) : '') : L.owner == null ? 'No owner' : mine ? 'Yours' : esc(book.name(L.owner))}${!mine && book.army(L.owner) ? ', ' + esc(book.army(L.owner).name) : ''}</small>`) +
       `<div class="body"><div class="facts"><div class="ter">${Icons.svg(t.terrain, { size: 26 })}<div><div class="tl"><b>${esc(terrainName(book, t.terrain))}</b><span class="inc">Pays ${resLine(t.capital ? RES.reduce((o, q) => (o[q] = (t.income[q] || 0) + ((book.rules.capitalIncome || {})[q] || 0), o), {}) : t.income) || 'nothing'}</span></div>${t.capital ? '<p class="gnote">Capital: pays 1 of everything each turn.</p>' : terrainNote(book, t.terrain)}</div></div>
       <p class="tl cont">${continentLine(book, t)}</p></div>
-      <div class="cards">${cards}${mine ? (buyable && empty ? `<button class="tc slot buy" data-do="buyat" data-id="${id}"><span class="face">${Icons.svg('plus', { size: 22 })}</span><span class="nm">Buy here</span><span class="nt">${count(empty, 'free slot')}</span></button>` : empty ? `<div class="tc slot"><span class="face"></span><span class="nm">${count(empty, 'free slot')}</span></div>` : '') : !L.troops.length ? '<p class="quiet wide">Nobody is guarding it. A troop that can hold land may walk in.</p>' : ''}</div>${detail}${go}</div>`;
+      <div class="cards">${cards}${mine ? (buyable && empty ? `<button class="tc slot buy" data-do="buyat" data-id="${id}"><span class="face">${Icons.svg('plus', { size: 22 })}</span><span class="nm">Buy here</span><span class="nt">${count(empty, 'free slot')}</span></button>` : empty ? `<div class="tc slot"><span class="face"></span><span class="nm">${count(empty, 'free slot')}</span></div>` : '') : !L.troops.length ? '<p class="quiet wide">Nobody is guarding it. A troop that can hold land may walk in.</p>' : ''}</div>${detail}${go}${mine ? '' : armyCard(book.army(L.owner))}</div>`;
   }
 
   function buySheet(book, ui) {
     const at = ui.at, R = READ.res(book.state, book.me), spent = ui.spent(), here = ui.basket.filter(b => b.at === at), places = ui.places(), room = at ? book.free(at) - here.length : 0;
     const left = r => (R[r] || 0) - (spent[r] || 0);
-    const rows = book.troops.units.map(u => {
-      const n = here.filter(b => b.unit === u.id).length, lack = book.cost(u.id).filter(c => left(c[0]) < c[1]); const ok = !lack.length && room > 0 && ((book.legal && book.legal.buy) || []).some(b => b.unit === u.id && b.territories.includes(at));
+    const rows = book.list(book.me).map(u => {
+      const price = RES.map(r => [r, book.price(u.id)[r] || 0]).filter(c => c[1]), n = here.filter(b => b.unit === u.id).length, lack = price.filter(c => left(c[0]) < c[1]); const ok = !lack.length && room > 0 && ((book.legal && book.legal.buy) || []).some(b => b.unit === u.id && b.territories.includes(at));
       const spot = ((book.legal && book.legal.buy) || []).find(b => b.unit === u.id), here2 = !spot || spot.territories.includes(at); const why = !here2 ? 'Cannot be built here' : room > 0 && lack.length ? 'Needs ' + list(lack.map(c => (c[1] - left(c[0])) + ' more ' + c[0])) : '';
-      return `<li class="${n ? 'in' : ''}"><div class="top">${block(book, u.id, book.me, 48)}<div class="id"><b>${esc(u.name)}</b><span class="cost">${resLine(u.cost)}</span></div>
+      return `<li class="${n ? 'in' : ''}"><div class="top">${block(book, u.id, book.me, 48)}<div class="id"><b>${esc(u.name)}</b>${onlyYours(u)}<span class="cost">${resLine(book.price(u.id))}</span></div>
         <div class="step"><button data-do="less" data-id="${esc(u.id)}" aria-label="One ${esc(u.name)} fewer" ${n ? '' : 'disabled'}>${Icons.svg('minus', { size: 18 })}</button><output>${n}</output><button data-do="more" data-id="${esc(u.id)}" aria-label="One ${esc(u.name)} more" ${ok ? '' : 'disabled'}>${Icons.svg('plus', { size: 18 })}</button></div></div>
         ${points(u, book)}${why ? `<p class="why">${esc(why)}</p>` : ''}</li>`;
     }).join('');
@@ -390,7 +399,7 @@
   function orderSheet(book, ui) {
     const { from, to, kind } = ui.order, A = book.land(from), D = book.land(to), t = book.lands[to]; const move = book.targets(from)[to][kind], all = move.units, most = book.most(from, to, kind), picked = A.troops.filter(q => ui.picked.has(q.id)), war = kind !== 'move';
     const chance = war && picked.length ? ui.odds(from, to, picked.map(q => q.id), kind) : 0; const n = picked.length; const canHold = picked.some(q => book.unit(q.unit).capture !== false);
-    const hint = q => { if (!war || !D.troops.length) return {}; const u = book.unit(q.unit), a = D.troops.reduce((n, d) => n + ((u.strong || []).includes(d.unit) ? 1 : 0) - ((u.weak || []).includes(d.unit) ? 1 : 0), 0); return a > 0 ? { note: 'Strong here', noteCls: 'good' } : a < 0 ? { note: 'Weak here', noteCls: 'bad' } : {}; };
+    const hint = q => { if (!war || !D.troops.length) return {}; const u = book.unit(q.unit), a = D.troops.reduce((n, d) => n + ((u.strong || []).includes(book.base(d.unit)) ? 1 : 0) - ((u.weak || []).includes(book.base(d.unit)) ? 1 : 0), 0); return a > 0 ? { note: 'Strong here', noteCls: 'good' } : a < 0 ? { note: 'Weak here', noteCls: 'bad' } : {}; };
     const burn = war ? picked.reduce((n, q) => n + ((book.unit(q.unit).upkeep || {}).oil || 0), 0) : 0;
     const cards = A.troops.filter(q => all.includes(q.id)).map(q => { const on = ui.picked.has(q.id); return troopCard(book, q, book.me, Object.assign({ btn: 'pick', on, cls: on ? 'on' : 'off', size: 42, mark: on ? Icons.svg('check', { size: 16, cls: 'mk' }) : '' }, on ? hint(q) : { note: 'Stays' })); }).join('');
     const stay = A.troops.length - n;
@@ -408,9 +417,14 @@
     return tab(book, book.me, 'Trade') + `<div class="body">${row('give', 'Give ' + k, r => (R[r] || 0) < k)}${row('get', 'For ' + g, r => r === ui.give)}</div><footer class="foot"><div class="left"><span>Trade as often as you like on your turn.</span></div><button class="btn" data-do="paytrade" ${ok ? '' : 'disabled'}>${ok ? `Trade ${k} ${ui.give} for ${g} ${ui.get}` : 'Pick two'}</button></footer>`;
   }
 
+  /* everyone's army, from a tap on the badges in the top bar */
+  function armiesSheet(book) {
+    return tab(book, book.me, 'The armies') + `<div class="body armies">${READ.players(book.state).map((p, i) => `<section><h3 style="${book.vars(i)}"><span class="pl">${Icons.emblemSvg(i, 14)}</span>${esc(book.name(i))}</h3>${armyCard(book.army(i))}</section>`).join('')}</div>`;
+  }
+
   function guideScreen(book, ui) {
     return `<header class="tab" style="${book.vars(book.me)}"><h2><span>Your six troops</span></h2><button class="x" data-do="close" aria-label="Close">${Icons.svg('close', { size: 20 })}</button></header>
-      <div class="body six"><p class="rule"><b>Every die:</b> 4 or more is a hit. <span class="good">Strong: 3 or more.</span> <span class="bad">Weak: only 5 or more.</span></p>${book.troops.units.map(u => `<article>${block(book, u.id, book.me, 60)}<div><h3>${esc(u.name)}</h3><div class="cost">${resLine(u.cost)}<span class="hpz">${pips(u.hp, u.hp)}</span></div>${points(u, book)}</div></article>`).join('')}</div>${ui.extra || ''}`;
+      <div class="body six"><p class="rule"><b>Every die:</b> 4 or more is a hit. <span class="good">Strong: 3 or more.</span> <span class="bad">Weak: only 5 or more.</span></p>${armyCard(book.army(book.me))}${book.list(book.me).map(u => `<article>${block(book, u.id, book.me, 60)}<div><h3>${esc(u.name)}${onlyYours(u)}</h3><div class="cost">${resLine(book.price(u.id))}<span class="hpz">${pips(u.hp, u.hp)}</span></div>${points(u, book)}</div></article>`).join('')}</div>${ui.extra || ''}`;
   }
 
   /* ================================================================== BATTLE REPLAY
@@ -505,7 +519,7 @@
       say: `${t.name}, ${terrainName(book, t.terrain)}${t.capital ? ', capital' : ''}, ${l.owner == null ? 'no owner' : l.owner === book.me ? 'yours' : book.name(l.owner)}, ${l.troops.length ? l.troops.map(q => book.unit(q.unit).name).join(', ') : 'no troops'}` }; }); };
 
     /* ----- sheet handling ----- */
-    const draw = keep => { if (!view) return; const b = sheet.querySelector('.body'), y = keep && b ? b.scrollTop : 0, p = sheet.querySelector('.places'), px = keep && p ? p.scrollLeft : 0; const f = { land: () => territorySheet(book, view.id, view), buy: () => buySheet(book, view), order: () => orderSheet(book, view), trade: () => tradeSheet(book, view), guide: () => guideScreen(book, view) }[view.type];
+    const draw = keep => { if (!view) return; const b = sheet.querySelector('.body'), y = keep && b ? b.scrollTop : 0, p = sheet.querySelector('.places'), px = keep && p ? p.scrollLeft : 0; const f = { land: () => territorySheet(book, view.id, view), buy: () => buySheet(book, view), order: () => orderSheet(book, view), trade: () => tradeSheet(book, view), guide: () => guideScreen(book, view), armies: () => armiesSheet(book) }[view.type];
       const foc = keep && document.activeElement && document.activeElement.dataset ? document.activeElement.dataset : null;
       sheet.innerHTML = f(); sheet.className = 'sheet on ' + view.type + (view.type === 'land' && book.land(view.id).owner === book.me ? ' mine' : ''); const n = sheet.querySelector('.body'); if (n) n.scrollTop = y; const q = sheet.querySelector('.places'); if (q) q.scrollLeft = px;
       if (foc && foc.do) { const a = sheet.querySelector(`[data-do="${foc.do}"]${foc.id ? `[data-id="${foc.id}"]` : ''}`); if (a) a.focus({ preventScroll: true }); } };
@@ -521,13 +535,13 @@
       map.show([id].concat(Object.keys(tg)), sheetH(), id);
     }
     function openOrder(from, to) { const kind = book.targets(from)[to].attack ? 'attack' : 'move'; show({ type: 'order', order: { from, to, kind }, picked: new Set(book.crew(from, to, kind)), odds }); map.select(from, { [to]: 1 }); map.show([to], sheetH(), to, .82); setTimeout(() => { if (view && view.type === 'order') map.link(from, to); }, calm() ? 0 : 280); }
-    function openBuy(at) { const pl = places(); const pref = at && pl.includes(at) ? at : pl.filter(p => book.free(p) > 0)[0] || pl[0] || null; const v = { type: 'buy', at: pref, basket: [], places, spent() { const s = {}; v.basket.forEach(b => book.cost(b.unit).forEach(c => { s[c[0]] = (s[c[0]] || 0) + c[1]; })); return s; } }; map.select(null); show(v); }
+    function openBuy(at) { const pl = places(); const pref = at && pl.includes(at) ? at : pl.filter(p => book.free(p) > 0)[0] || pl[0] || null; const v = { type: 'buy', at: pref, basket: [], places, spent() { const s = {}; v.basket.forEach(b => { const c = book.price(b.unit); for (const r in c) s[r] = (s[r] || 0) + c[r]; }); return s; } }; map.select(null); show(v); }
     async function run(a) { if (book.locked) return; lead = null; close(); book.locked = true; try { await cb.act(a); } catch (e) { toast(e.message); } book.locked = false; }
     const strikeAll = (f, t) => run({ type: 'strike', from: f, to: t, units: book.crew(f, t, 'strike') });
     const moveAll = (f, t) => { const c = book.crew(f, t, 'move'); if (!c.length) return toast(book.lands[t].name + ' is full'); return run({ type: 'move', from: f, to: t, units: c }); };
 
     const DO = {
-      close, guide: () => { map.select(null); show({ type: 'guide', unit: null, get extra() { return o.extra ? o.extra() : ''; } }); }, trade: () => { map.select(null); show({ type: 'trade', give: null, get: null }); }, buy: () => openBuy(), buyat: d => openBuy(d.id),
+      close, guide: () => { map.select(null); show({ type: 'guide', unit: null, get extra() { return o.extra ? o.extra() : ''; } }); }, trade: () => { map.select(null); show({ type: 'trade', give: null, get: null }); }, armies: () => { map.select(null); show({ type: 'armies' }); }, buy: () => openBuy(), buyat: d => openBuy(d.id),
       zoom: () => { map.zoomed() ? map.fitAll() : map.home(homes()); }, hurry: () => { if (cb.hurry) cb.hurry(); }, over: () => { if (cb.over) cb.over(); }, end: async () => { close(); if (!book.locked) await cb.endTurn(); },
       troop: d => { view.troop = view.troop === d.id ? null : d.id; draw(true); if (view.troop) { const x = sheet.querySelector('.detail'); if (x) x.scrollIntoView({ block: 'nearest' }); } }, unit: d => { view.unit = d.id; draw(true); },
       tofortify: async () => { lead = null; close(); if (!book.locked) await cb.toFortify(); }, strike: d => strikeAll(d.from, d.to),
@@ -658,5 +672,5 @@
     return ui;
   }
 
-  root.WarUI = { mount, connect, follow, READ, PALETTE, parts: { makeBook, matchups, createMap, topBar, bottomBar, territorySheet, buySheet, orderSheet, tradeSheet, guideScreen, battleScreen } };
+  root.WarUI = { mount, connect, follow, armyCard, READ, PALETTE, parts: { makeBook, matchups, createMap, topBar, bottomBar, territorySheet, buySheet, orderSheet, tradeSheet, guideScreen, battleScreen } };
 })(window);

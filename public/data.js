@@ -373,6 +373,46 @@ const DATA = {
   "break": 0
  }
 },
+  /* The three armies, each written as what is different from the common game: one strength, one weakness, one signature troop.
+     rules = numbers used instead of the ones below; cost = added to a price; troop = the base troop with these fields changed. */
+  factions: [
+ {
+  "id": "lattice",
+  "name": "The Lattice",
+  "line": "Few troops, finely made.",
+  "strong": "Troops heal 1 health every turn, on any land.",
+  "weak": "Infantry costs 1 more food.",
+  "rules": { "healIn": "" },
+  "cost": { "INF": { "food": 1 } },
+  "troop": { "id": "FTK", "base": "TNK", "name": "Fortress Tank", "short": "a Tank whose armour stops the first 2 hits, not 1.",
+   "power": "Rolls 2 dice, and its armour stops the first 2 hits in every battle. Cannot attack mountains.",
+   "special": { "key": "armour", "value": 2, "text": "" } }
+ },
+ {
+  "id": "groundswell",
+  "name": "Groundswell",
+  "line": "Cheap troops, shoulder to shoulder.",
+  "strong": "Infantry costs 1 less food.",
+  "weak": "Troops never heal, not even in cities.",
+  "rules": { "heal": 0 },
+  "cost": { "INF": { "food": -1 } },
+  "troop": { "id": "MOR", "base": "ART", "name": "Mortar Team", "short": "Artillery that fires 3 shells at a time, not 2.",
+   "power": "Bombards the land next door with 3 shells, once a turn. Nobody can shoot back. Does not march in.",
+   "strikeDice": 3 }
+ },
+ {
+  "id": "hush",
+  "name": "The Hush",
+  "line": "Arrive first, shoot first, be gone.",
+  "strong": "Nobody has to stay behind. The whole army may go.",
+  "weak": "Tanks cost 1 more steel and 1 more oil.",
+  "rules": { "mustLeave": 0 },
+  "cost": { "TNK": { "steel": 1, "oil": 1 } },
+  "troop": { "id": "NJP", "base": "PAR", "name": "Night Jumpers", "short": "Paratroopers who shoot before the enemy can.",
+   "power": "Jumps over one land and attacks what is behind it. In the first clash it shoots before the enemy can.",
+   "first": 1 }
+ }
+],
   rules: {
  "start": {
   "food": 3,

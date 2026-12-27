@@ -57,7 +57,7 @@ module.exports = function makeView(engine) {
     const s = blind(state, player);
     return {
       ...pick(s, SHOWN),
-      players: s.players.map((p) => pick(p, ['name', 'color', 'bot', 'alive', 'res'])),
+      players: s.players.map((p) => pick(p, ['name', 'color', 'bot', 'alive', 'res', 'faction'])),
       territories: Object.fromEntries(Object.entries(s.territories).map(([id, t]) => [id, { owner: t.owner, troops: t.troops }])),
       buildAt: state.player === player ? state.buildAt : null,
       opening: state.opening ? events(state.opening, null, state, player) : null,

@@ -21,6 +21,7 @@
   function next(real, o) {
     const E = getEngine(), me = real.player, S = E.view(real, me), L = LEVELS[(o || {}).level] || LEVELS.normal, Y = STYLES[(o || {}).style] || STYLES.raider, seed = (o || {}).seed || 0;
     const legal = E.legal(S), { map, troops, rules } = S.data, unit = Object.fromEntries(troops.units.map((u) => [u.id, u]));
+    const side = E.side(S, me), leaves = (p) => E.side(S, p).rules.mustLeave;     // each army has its own numbers
     const T = map.territories, by = Object.fromEntries(T.map((t) => [t.id, t])), near = (id) => by[id].adj.concat(by[id].sea || []), at = (id) => S.territories[id];
     const mine = (id) => at(id).owner === me, cost = (t) => total(unit[t.unit || t].cost), worth = (t) => cost(t) * (.4 + .6 * t.hp / unit[t.unit].hp), army = (l) => l.reduce((n, t) => n + worth(t), 0);
     const fights = (t) => !unit[t.unit].range && unit[t.unit].capture !== false, own = T.filter((t) => mine(t.id)).map((t) => t.id), rnd = (...a) => hash(seed, S.turn, me, ...a);
@@ -29,7 +30,7 @@
     // several armies, one after another, against the same defenders: damage stays between the attacks
     const wave = (crews, d, ter, tag) => { const roll = E.rng('wave' + tag), N = 14; let wins = 0, lost = 0; for (let i = 0; i < N; i++) { let left = d; for (const c of crews) { const f = E.fight(c, left, ter, troops, roll); lost += c.reduce((x, t, k) => x + (f.attackers[k].hp > 0 ? 0 : cost(t)), 0); if (f.winner === 'atk') { wins++; break; } left = f.defenders.filter((t) => t.hp > 0); if (!left.length) break; } } return { p: wins / N, lost: lost / N }; };
     const bars = (ter) => (troops.terrain[ter] || {}).bars || [];
-    const crewOf = (list, ter, leave) => list.filter((t) => fights(t) && !bars(ter).includes(t.unit)).sort((a, b) => worth(b) - worth(a)).slice(0, Math.max(0, list.length - (leave == null ? 1 : leave)));
+    const crewOf = (list, ter, leave) => list.filter((t) => fights(t) && !bars(ter).includes(t.unit)).sort((a, b) => worth(b) - worth(a)).slice(0, Math.max(0, list.length - (leave == null ? side.rules.mustLeave : leave)));
 
     // the stronger I am than an opponent, the more losses I accept to finish him
     const force = S.players.map((_, p) => T.filter((t) => at(t.id).owner === p).reduce((n, t) => n + army(at(t.id).troops), 0));
@@ -45,7 +46,7 @@
       return v * (foe == null ? Y.free : foe === me ? 1 : Y.foe);
     };
     // the best attack a neighbour could make on this land next turn, given who stands there
-    const threat = (id, guard) => { let w = 0; for (const n of near(id)) { const q = at(n); if (q.owner == null || q.owner === me) continue; w = Math.max(w, odds(crewOf(q.troops, by[id].terrain), guard, by[id].terrain)); } return w; };
+    const threat = (id, guard) => { let w = 0; for (const n of near(id)) { const q = at(n); if (q.owner == null || q.owner === me) continue; w = Math.max(w, odds(crewOf(q.troops, by[id].terrain, leaves(q.owner)), guard, by[id].terrain)); } return w; };
     const front = (id) => near(id).some((n) => !mine(n)), hot = (id) => near(id).some((n) => !mine(n) && at(n).owner != null);
     const dist = {}; { const q = own.filter(front); q.forEach((i) => { dist[i] = 0; }); for (let k = 0; k < q.length; k++) for (const n of near(q[k])) if (mine(n) && dist[n] == null) { dist[n] = dist[q[k]] + 1; q.push(n); } }
 
@@ -76,10 +77,10 @@
       let best = null;
       for (const b of legal.buy) for (const { id } of spots) {
         if (!b.territories.includes(id)) continue;
-        const u = unit[b.unit], A = at(id).troops, n = { id: -1, unit: u.id, hp: u.hp, xp: 0 }, c = cost(u.id); let gain = 0;
+        const u = unit[b.unit], A = at(id).troops, n = { id: -1, unit: u.id, hp: u.hp, xp: 0 }, c = total(side.price[u.id] || u.cost); let gain = 0;
         if (u.range) { // guns behind the front: worth it while there is something big to soften, but only a few of them
           const guns = all.filter((t) => unit[t.unit].range).length, reach = new Set(near(id)); if (u.range > 1) [...reach].forEach((q) => near(q).forEach((r) => reach.add(r)));
-          const big = Math.max(0, ...[...reach].filter((q) => !mine(q)).map((q) => at(q).troops.reduce((s, t) => s + (u.hit[t.unit] <= 3 ? 1.3 : .75), 0))); gain = Math.min(5, big) * 1.7 * (guns * 4.5 < all.length && A.filter((t) => unit[t.unit].range).length < 2 ? 1 : .08) + (A.some(fights) ? 0 : -3);
+          const big = Math.max(0, ...[...reach].filter((q) => !mine(q)).map((q) => at(q).troops.reduce((s, t) => s + (u.hit[t.unit] <= 3 ? 1.3 : .75), 0))); gain = Math.min(5, big) * 1.7 * (u.strikeDice || 1) / 2 * (guns * 4.5 < all.length && A.filter((t) => unit[t.unit].range).length < 2 ? 1 : .08) + (A.some(fights) ? 0 : -3);
         } else {
           for (const q of near(id)) if (!mine(q)) { const d = at(q).troops, ter = by[q].terrain; gain = Math.max(gain, (odds(crewOf(A.concat(n), ter), d, ter) - odds(crewOf(A, ter), d, ter)) * value(q)); }
           if (hot(id) && (L.guard || !by[id].capital)) gain += (threat(id, A) - threat(id, A.concat(n))) * value(id);

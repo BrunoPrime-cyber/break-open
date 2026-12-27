@@ -103,6 +103,29 @@
     return list;
   };
 
+  // ───────────────────────── armies (factions) ─────────────────────────
+  // An army is stored as what differs from the common data: "rules" = the numbers of the rules it plays with instead,
+  // "cost" = numbers added to the price of a troop, "troop" = its signature troop: the base troop with other fields; "add" = numbers added to the base's.
+  // arm() writes every signature troop out in full, next to the six. Everybody hits it, and fears it, exactly like its base troop.
+  function arm(troops, factions) {
+    const copy = (o) => JSON.parse(JSON.stringify(o)), out = copy(troops);
+    for (const f of factions) {
+      const { add: more = {}, ...own } = f.troop, base = troops.units.find((u) => u.id === own.base) || fail(`${f.name}: there is no troop "${own.base}".`);
+      const u = Object.assign(copy(base), own, { faction: f.id });
+      for (const k in more) { if (typeof more[k] === 'number') u[k] += more[k]; else for (const j in more[k]) u[k][j] = (u[k][j] || 0) + more[k][j]; }
+      out.units.push(u);
+    }
+    for (const { id, base } of out.units) if (base) {
+      const join = (list) => { if (list && list.includes(base)) list.push(id); };
+      for (const u of out.units) { u.hit[id] = u.hit[base]; join(u.crush); }
+      for (const t of Object.values(out.terrain)) { join(t.bars); for (const line of [t.atk, t.def]) if (line) line[id] = line[base]; }
+    }
+    return out;
+  }
+  // What one player plays with: rules, own = { base troop: signature troop }, price = { troop: cost } where it is not the usual one.
+  const sideOf = (s, D, p) => (s.players[p] && D.sides[s.players[p].faction]) || D.plain;
+  const canBuy = (side, u) => (u.base ? side.own[u.base] === u.id : !side.own[u.id]), priceOf = (side, u) => side.price[u.id] || u.cost;
+
   // ───────────────────────── prepared data (cached per data object) ─────────────────────────
   const troopCache = new WeakMap(), dataCache = new WeakMap();
   const sum = (o) => { let n = 0; for (const k in o) n += o[k]; return n; };
@@ -116,7 +139,7 @@
       at[raw.id] = i;
       const sp = raw.special || {}, rule = (has(SPECIALS, sp.key) && SPECIALS[sp.key]) || {}, { food = 0, ...fuel } = raw.upkeep || {};
       const u = {
-        i, id: raw.id, name: raw.name || raw.id, kind: raw.kind || 'foot', rule, v: sp.value, heals: sp.heals, cost: raw.cost || {},
+        i, id: raw.id, base: raw.base, name: raw.name || raw.id, kind: raw.kind || 'foot', rule, v: sp.value, heals: sp.heals, cost: raw.cost || {},
         food, fuel: sum(fuel) > 0 ? fuel : null, value: sum(raw.cost), hp: raw.hp, move: raw.move == null ? 1 : raw.move,
         first: raw.first ? 1 : 0, dice: Math.max(1, raw.dice || 1), strikeDice: Math.max(1, raw.strikeDice || raw.dice || 1), crush: raw.crush || null, aa: !!raw.aa, range: raw.range || 0, drop: 0, capture: raw.capture !== false, hidden: false,
         hooked: BATTLE_HOOKS.some((h) => rule[h]),
@@ -169,7 +192,13 @@
       continents: (map.continents || []).map((c) => ({ id: c.id, bonus: c.bonus || {}, members: ts.filter((t) => t.continent === c.id).map((t) => t.id) })),
       points: Object.assign({ territory: 1, capital: 3, continent: 4 }, rules.points),
       bank: rules.bank && rules.bank.give > 0 && rules.bank.get > 0 ? rules.bank : null,
+      plain: { rules, own: {}, price: {} }, sides: {},
     };
+    for (const f of data.factions || []) {
+      const price = {};
+      for (const id in f.cost) price[id] = add(Object.assign({}, T.units[T.at[id]].cost), f.cost[id]);
+      D.sides[f.id] = { rules: Object.assign({}, rules, f.rules), own: { [f.troop.base]: f.troop.id }, price };
+    }
     dataCache.set(data, D);
     return D;
   }
@@ -397,7 +426,7 @@
   const add = (into, more) => { for (const k in more) if (more[k]) into[k] = (into[k] || 0) + more[k]; return into; };
   // Who comes first when oil or shelter is short: the most experienced, then the most expensive, then the oldest.
   const byWorth = (T) => (a, b) => b.xp - a.xp || unitOf(T, b).value - unitOf(T, a).value || a.id - b.id;
-  const holds = (D, u, land) => u.capture && (!land.capital || !D.rules.capitalNeeds || u.id === D.rules.capitalNeeds);   // P9
+  const holds = (D, u, land) => u.capture && (!land.capital || !D.rules.capitalNeeds || (u.base || u.id) === D.rules.capitalNeeds);   // P9
   const needName = (D) => D.T.units[D.T.at[D.rules.capitalNeeds]].name;
 
   function holdings(s, D, p) {
@@ -408,8 +437,9 @@
   function incomeOf(s, D, p) {
     const { lands, capitals, continents } = holdings(s, D, p), from = { base: {}, territories: {}, capitals: {}, continents: {} };
     if (s.players[p].alive) add(from.base, D.rules.baseIncome);      // P26
-    for (const t of lands) add(from.territories, t.income);
-    for (let i = 0; i < capitals.length; i++) add(from.capitals, D.rules.capitalIncome);
+    const own = sideOf(s, D, p).rules, most = own.landPays || 99;     // landPays: some armies get no more than this from one land
+    for (const t of lands) for (const k in t.income) add(from.territories, { [k]: Math.min(most, t.income[k]) });
+    for (let i = 0; i < capitals.length; i++) add(from.capitals, own.capitalIncome);
     for (const c of continents) add(from.continents, c.bonus);
     return { gain: Object.values(from).reduce(add, {}), from, continents: continents.map((c) => c.id) };
   }
@@ -448,13 +478,13 @@
 
   // Win check (P18), income, healing (P17), upkeep (P12): the same order as economy/war.c.
   function startTurn(g) {
-    const { s, D, T } = g, p = s.player, mine = D.ts.filter((t) => s.territories[t.id].owner === p).map((t) => t.id);
+    const { s, D, T } = g, p = s.player, mine = D.ts.filter((t) => s.territories[t.id].owner === p).map((t) => t.id), own = sideOf(s, D, p).rules;
     s.buildAt = null;
     g.events.push({ type: 'turn', turn: s.turn, player: p });
     if (D.rules.holdCapitals && enoughCapitals(g, p)) { win(g, p, 'capitals'); return; }
     const healed = [];
     for (const at of mine) g.terr(at).troops.forEach((t, i) => {
-      const rest = !D.rules.healIn || D.ts[D.at[at]].terrain === D.rules.healIn, hp = Math.max(t.hp, Math.min(maxHpOf(T, t), t.hp + (rest ? D.rules.heal : 0)));
+      const rest = !own.healIn || D.ts[D.at[at]].terrain === own.healIn, hp = Math.max(t.hp, Math.min(maxHpOf(T, t), t.hp + (rest ? own.heal : 0)));
       if (hp !== t.hp) healed.push({ at, troop: t.id, hp });
       if (hp !== t.hp || t.acted || t.dry) g.edit(at, i, t.dry ? { hp, acted: false, dry: false } : { hp, acted: false });
     });
@@ -514,19 +544,24 @@
   // ───────────────────────── starting a game ─────────────────────────
   // board (optional) sets every territory by hand instead of dealing: { id: { owner, troops: ["INF" or {unit, hp, xp}] } }
   // The events of the first turn start are in state.opening until the first action.
-  function newGame({ map, troops, rules, players, seed, board }) {
+  function newGame({ map, troops, rules, players, seed, board, factions }) {
+    const armies = !!players && players.some((p) => p.faction);      // nobody chose an army: exactly the plain game
+    if (armies) {
+      for (const p of players) if (p.faction && !(factions || []).some((f) => f.id === p.faction)) fail(`There is no army "${p.faction}".`);
+      troops = arm(troops, factions);
+    }
     const { errors } = check({ map, troops, rules });
     if (errors.length) fail('The game data has mistakes: ' + errors.slice(0, 5).join(' '));
     if (!players || players.length < 2) fail('A game needs at least 2 players.');
     const slim = Object.assign({}, map, { territories: map.territories.map((t) => { const c = Object.assign({}, t); delete c.path; return c; }) });
-    const data = JSON.parse(JSON.stringify({ map: slim, troops, rules })), set = rules.setup || {}, byPlayers = rules.turnLimitByPlayers || {};
+    const data = JSON.parse(JSON.stringify(armies ? { map: slim, troops, rules, factions } : { map: slim, troops, rules })), set = rules.setup || {}, byPlayers = rules.turnLimitByPlayers || {};
     if (byPlayers[players.length] != null) data.rules.turnLimit = byPlayers[players.length];      // P28: before prep() reads the rules
     const D = prep(data);
     const res = Object.fromEntries(D.resources.map((k) => [k, (rules.start || {})[k] || 0]));
     seed = seed == null ? 1 : seed;
     const g = new Game({
       v: 1, data, seed, rng: hash(seed), nextId: 1, turn: 1, player: 0, phase: 'buy', buildAt: null,
-      players: players.map((p) => ({ name: p.name, color: p.color, bot: p.bot, res: Object.assign({}, res), alive: true })),
+      players: players.map((p) => Object.assign({ name: p.name, color: p.color, bot: p.bot, res: Object.assign({}, res), alive: true }, p.faction ? { faction: p.faction } : {})),
       territories: Object.fromEntries(D.ts.map((t) => [t.id, { owner: null, troops: [] }])), winner: null, reason: null, points: null, opening: null,
     });
     const landTroops = set.landTroops || rules.startTroops || [], neutral = set.neutralTroops || landTroops;
@@ -535,8 +570,9 @@
     for (const { id } of D.ts) {
       const given = deal[id] || {}, t = g.touch(id);
       t.owner = given.owner == null ? null : given.owner;
+      const { own } = sideOf(g.s, D, t.owner);
       t.troops = (given.troops || []).map((x) => {
-        const unit = typeof x === 'string' ? x : x.unit;
+        const unit = typeof x === 'string' ? own[x] || x : x.unit;
         if (D.T.at[unit] == null) fail(`Unknown unit "${unit}".`);
         const made = Object.assign(g.newTroop(unit), typeof x === 'string' ? {} : x);
         if ('fresh' in made) made.fresh = false;   // already in place before turn 1
@@ -629,11 +665,11 @@
   };
 
   function legal(state) {
-    const D = prep(state.data), T = D.T, p = state.player, out = { phase: state.phase, buy: [], moves: [], trade: false, canEnd: state.phase !== 'over' };
+    const D = prep(state.data), T = D.T, p = state.player, side = sideOf(state, D, p), out = { phase: state.phase, buy: [], moves: [], trade: false, canEnd: state.phase !== 'over' };
     const step = state.phase, marching = step === 'buy' || step === 'fortify';      // buy = build and move, war = attack, fortify = move once more
     if (step === 'buy') {
       const res = state.players[p].res;
-      for (const u of T.units) if (afford(res, u.cost)) {
+      for (const u of T.units) if (canBuy(side, u) && afford(res, priceOf(side, u))) {
         const territories = buildSpots(state, D, p, u).filter((id) => state.territories[id].troops.length < T.stack);
         if (territories.length) out.buy.push({ unit: u.id, territories });
       }
@@ -653,7 +689,7 @@
         if (here.owner !== p) continue;
         const ready = here.troops.filter((t) => !t.acted && !t.dry);
         if (!ready.length) continue;
-        const us = ready.map((t) => unitOf(T, t)), spare = here.troops.length - D.rules.mustLeave;
+        const us = ready.map((t) => unitOf(T, t)), spare = here.troops.length - side.rules.mustLeave;
         let steps = 0, far = 0, range = 0;
         for (const u of us) { steps = Math.max(steps, u.move); far = Math.max(far, u.drop); range = Math.max(range, u.range); }
         if (spare > 0) {
@@ -684,7 +720,7 @@
   // ───────────────────────── actions ─────────────────────────
   // Checks an order to troops. Returns the chosen troops, the enemies they can see, and the options for the battle.
   function order(g, a) {
-    const { s, D, T } = g, p = s.player, verb = a.type;
+    const { s, D, T } = g, p = s.player, verb = a.type, { mustLeave } = sideOf(s, D, p).rules;
     if (verb === 'move' ? s.phase !== 'buy' && s.phase !== 'fortify' : s.phase !== 'war') g.no('act.phase', {}, verb === 'move' ? 'You can move before your attacks or after them, not in between.' : 'You can attack only in the attack step.');
     for (const id of [a.from, a.to]) if (!has(D.at, id)) g.no('unknown', {}, `There is no territory "${id}".`);
     const from = g.terr(a.from), to = g.terr(a.to), i = D.at[a.from], j = D.at[a.to], hostile = verb !== 'move', land = D.ts[j];
@@ -724,8 +760,8 @@
       g.no('attack.noCapture', {}, `${u.name} cannot take territory.`);
     }
     if (foes.length && !us.some((u) => u.capture)) g.no('attack.noCapture', {}, `${us[0].name} cannot take territory alone. Send a troop that can.`);   // P6
-    if (from.troops.length - chosen.length < D.rules.mustLeave) {   // P10
-      g.no('act.leaveOne', { n: D.rules.mustLeave, territory: a.from }, `At least ${D.rules.mustLeave} must stay behind in ${g.name(a.from)}.`);
+    if (from.troops.length - chosen.length < mustLeave) {   // P10
+      g.no('act.leaveOne', { n: mustLeave, territory: a.from }, `At least ${mustLeave} must stay behind in ${g.name(a.from)}.`);
     }
     let opts = {};
     if (hostile && D.rules.seaRoll) {     // P14: only for troops whose last step has to be over water
@@ -783,9 +819,10 @@
 
   const ACTIONS = {
     buy(g, a) {
-      const { s, D, T } = g, p = s.player, u = T.units[T.at[a.unit]];
+      const { s, D, T } = g, p = s.player, u = T.units[T.at[a.unit]], side = sideOf(s, D, p), cost = u && priceOf(side, u);
       if (s.phase !== 'buy') g.no('buy.phase', {}, 'You can buy only in the buying phase.');
       if (!u) g.no('unknown', {}, `There is no troop called "${a.unit}".`);
+      if (!canBuy(side, u)) g.no('unknown', {}, `Your army has no ${u.name}.`);
       if (!has(D.at, a.at)) g.no('unknown', {}, `There is no territory "${a.at}".`);
       if (g.terr(a.at).owner !== p) g.no('buy.notYours', { territory: a.at }, `${g.name(a.at)} is not yours.`);
       if (!buildSpots(s, D, p, u).includes(a.at)) {
@@ -793,17 +830,17 @@
         g.no('buy.capitalOnly', { unit: u.id }, `${u.name} cannot be built in ${g.name(a.at)}, only in a capital of yours.`);
       }
       if (g.terr(a.at).troops.length >= T.stack) g.no('buy.full', { territory: a.at, max: T.stack }, `${g.name(a.at)} is full (${T.stack} troops).`);
-      if (!afford(s.players[p].res, u.cost)) {
+      if (!afford(s.players[p].res, cost)) {
         const missing = {};
-        for (const k in u.cost) if (u.cost[k] > s.players[p].res[k]) missing[k] = u.cost[k] - s.players[p].res[k];
+        for (const k in cost) if (cost[k] > s.players[p].res[k]) missing[k] = cost[k] - s.players[p].res[k];
         g.no('buy.cost', { missing }, `You cannot afford ${u.name}.`);
       }
       if (limited(s, D, p, u)) s.buildAt = a.at;
-      g.pay(p, u.cost, -1);
+      g.pay(p, cost, -1);
       const troop = g.newTroop(a.unit);
       if (!D.rules.freshActs) troop.acted = true;
       g.touch(a.at).troops.push(troop);
-      g.events.push({ type: 'buy', player: p, at: a.at, troop, cost: u.cost, hidden: u.hidden });
+      g.events.push({ type: 'buy', player: p, at: a.at, troop, cost, hidden: u.hidden });
     },
     trade(g, a) {
       const { s, D } = g, p = s.player, b = D.bank;
@@ -911,9 +948,10 @@
   const replay = (start, actions) => actions.reduce((s, a) => apply(s, a).state, newGame(start));
 
   return {
-    newGame, legal, apply, fight, odds, unsupported,
+    newGame, legal, apply, fight, odds, unsupported, arm,
     check, forecast, view, reseed, replay, rng, specials: SPECIALS,
     income: (state, player) => incomeOf(state, prep(state.data), player),
+    side: (state, player) => sideOf(state, prep(state.data), player),
     points: (state) => pointsOf(state, prep(state.data)),
     maxHp: (troop, troops) => maxHpOf(prepTroops(troops), troop),
     rank: (troop, troops) => { const T = prepTroops(troops); return T.ranks[rankOf(T, troop.xp || 0)]; },

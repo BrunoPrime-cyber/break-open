@@ -197,13 +197,13 @@
     }
 
     return {
-      async newRoom(name, settings) {
+      async newRoom(name, settings, faction) {
         const token = secret(16);
-        return take((await sure('create', { name, settings }, token, 75000)).code, token); // a sleeping free host needs about a minute
+        return take((await sure('create', { name, settings, faction }, token, 75000)).code, token); // a sleeping free host needs about a minute
       },
-      async join(code, name) {
+      async join(code, name, faction) {
         const token = secret(16);
-        return take((await sure('join', { code: String(code).trim().toUpperCase(), name }, token, 75000)).code, token);
+        return take((await sure('join', { code: String(code).trim().toUpperCase(), name, faction }, token, 75000)).code, token);
       },
       async resume() {
         if (!seat) {

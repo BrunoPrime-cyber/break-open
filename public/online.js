@@ -18,7 +18,7 @@
     click(go, b) {
       if (go === 'back' && Online.on && last && last.room.status === 'lobby') { lobby(last); return true; }
       if (b.dataset.net) { set(b.dataset.net, b.dataset.v); return true; }
-      const f = { online: () => { note = ''; door(); }, create, join, share, netstart: () => room('start'), netagain: () => room('again'), netleave: leave, netfree: () => room('free', { seat: b.dataset.seat }), netlook: () => A.hide() }[go];
+      const f = { online: () => { note = ''; door(); }, create, join, share, netstart: () => room('start'), netagain: () => room('again'), netarmy: () => { A.pick.faction = b.dataset.v; A.keep(); room('faction', { faction: b.dataset.v }); }, netleave: leave, netfree: () => room('free', { seat: b.dataset.seat }), netlook: () => A.hide() }[go];
       if (!f) return false; f(); return true;
     }
   };
@@ -37,8 +37,8 @@
     if (busy) return; busy = true; note = ''; wait(text);
     try { await work(); Online.on = true; } catch (e) { fail(e); busy = false; if (!Online.on) door(); return; } busy = false;
   }
-  const create = () => enter(() => net.newRoom(name || 'Player', { map: A.pick.map, seats: +A.pick.rivals + 1, botLevel: A.pick.level }), 'Opening a room…');
-  const join = () => { if (code.length !== 4) { note = 'A room code has 4 letters.'; return door(); } enter(() => net.join(code, name || 'Player'), 'Joining…'); };
+  const create = () => enter(() => net.newRoom(name || 'Player', { map: A.pick.map, seats: +A.pick.rivals + 1, botLevel: A.pick.level }, A.pick.faction), 'Opening a room…');
+  const join = () => { if (code.length !== 4) { note = 'A room code has 4 letters.'; return door(); } enter(() => net.join(code, name || 'Player', A.pick.faction), 'Joining…'); };
   async function room(op, more) { try { await net.room(op, more); note = ''; } catch (e) { fail(e); if (ui && last && last.game) ui.toast(note); else if (last) lobby(last); } }
   const set = (key, v) => room('settings', { settings: { [key]: /^\d+$/.test(v) ? +v : v } });
   function leave() { net.room('leave').catch(() => {}); setTimeout(() => { if (Online.on) gone(''); }, 1500); if (!last) gone(''); }
@@ -54,7 +54,8 @@
     const empty = Math.max(0, s.seats - r.seats.length), mins = Math.round(s.turnSecs / 60);
     A.paint(A.MAPS[s.map].data);
     A.card(`<div class="code"><div><span>Room code</span><b>${esc(r.code)}</b></div><button class="alt" data-go="share" style="width:auto;border-color:#fff;padding:0 14px">${copied ? 'Copied' : 'Invite'}</button></div><p class="msg">${esc(note)}</p>
-      <ul class="people">${r.seats.map(p => `<li><i style="background:${esc(p.color)}"></i><b>${esc(p.name)}</b><span>${p.id === m.me.seat ? 'You' : p.connected ? '' : 'Offline'}${p.id === r.host ? (p.id === m.me.seat ? ', host' : 'Host') : ''}</span></li>`).join('')}${empty ? `<li class="empty">${empty === 1 ? '1 free place' : empty + ' free places'}. A bot plays there if nobody joins.</li>` : ''}</ul>
+      <ul class="people">${r.seats.map(p => `<li><i style="background:${esc(p.color)}"></i><div><b>${esc(p.name)}</b><small>${root.Icons.svg(p.faction, { size: 16 })}${esc(A.armyOf(p.faction).name)}</small></div><span>${p.id === m.me.seat ? 'You' : p.connected ? '' : 'Offline'}${p.id === r.host ? (p.id === m.me.seat ? ', host' : 'Host') : ''}</span></li>`).join('')}${empty ? `<li class="empty">${empty === 1 ? '1 free place' : empty + ' free places'}. A bot plays there if nobody joins.</li>` : ''}</ul>
+      <fieldset><legend>Your army</legend>${A.armySeg((r.seats.find(p => p.id === m.me.seat) || {}).faction, 'data-go="netarmy"')}</fieldset>
       ${host ? `<fieldset><legend>Map</legend>${seg('map', s.map, [['realm', 'Six Realms'], ['world', 'The World']])}</fieldset>
       <fieldset><legend>Players in the match, bots included</legend>${seg('seats', s.seats, [[2, 2], [3, 3], [4, 4], [5, 5]].filter(q => q[0] >= r.seats.length))}</fieldset>
       <fieldset><legend>Time for each turn</legend>${seg('turnSecs', s.turnSecs, [[60, '1 min'], [120, '2'], [180, '3'], [300, '5']])}</fieldset>
@@ -71,9 +72,9 @@
     if (matchNo !== m.room.matchNo || !ui) {
       matchNo = m.room.matchNo; over = null; if (ui) ui.end(); const box = A.box(), colors = g.state.players.map(p => p.color), map = A.matchMap(g.map, g.homes, colors);
       const slim = Object.assign({}, map, { territories: map.territories.map(t => { const c = Object.assign({}, t); delete c.path; return c; }) });
-      data = { map: slim, troops: DATA.troops, rules: Object.assign({}, DATA.rules, { capitalsToWin: g.homes.length }) }; full(m); A.as(me); A.hide();
-      Feel.setup({ troops: DATA.troops, map, me, color: o => o == null ? null : colors[o] });
-      ui = root.ui = WarUI.follow(box, Engine, m, { map, troops: DATA.troops, rules: data.rules, me, extra: A.extra, send: a => net.send(a), onEvents: A.hear,
+      data = { map: slim, troops: A.TROOPS, factions: A.ARMIES, rules: Object.assign({}, DATA.rules, { capitalsToWin: g.homes.length }) }; full(m); A.as(me); A.hide();
+      Feel.setup({ troops: A.TROOPS, map, me, color: o => o == null ? null : colors[o] });
+      ui = root.ui = WarUI.follow(box, Engine, m, { map, troops: A.TROOPS, factions: A.ARMIES, rules: data.rules, me, extra: A.extra, send: a => net.send(a), onEvents: A.hear,
         onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el), onBattle: f => { if (f.winner === 'atk' && f.kind !== 'strike') Sound.play(map.territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); }, onOver: s => { over = s; setTimeout(() => result(), 700); } });
       Sound.bed(true);
       if (g.state.phase === 'over') { over = g.state; result(); }
