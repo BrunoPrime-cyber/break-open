@@ -322,7 +322,8 @@
   function bottomBar(book, o) {
     const mine = book.mine(), can = mine && book.legal && book.legal.buy, n = o.ready;
     const ph = book.state.phase, at = !mine ? -1 : ph === 'fortify' ? 2 : ph === 'war' ? 1 : 0, names = ['Build and move', 'Attack', 'Fortify'], playing = READ.current(book.state) === book.me ? 'A bot ends your turn' : esc(book.name(READ.current(book.state))) + ' is playing';
-    const hint = book.over ? 'The match is over.' : !mine ? playing + '.' : at === 0 ? (o.attacks ? 'Buy and move in any order. Then drag an army onto an enemy to attack.' : 'Buy troops, and move your army to the edge of your land. You attack from there.') : at === 1 ? (o.attacks ? 'Your armies can attack again and again. Press Fortify when you are done.' : 'No more attacks possible. Press Fortify.') : 'Move troops up to 2 lands to guard what you took. Each moves once.';
+    const caps = book.map.territories.filter(t => t.capital), home = caps.find(t => t.founder === book.me), without = home && !caps.some(t => book.land(t.id).owner === book.me);
+    const hint = book.over ? 'The match is over.' : !mine ? (READ.players(book.state)[book.me].alive === false ? 'You are out: no land left. ' : '') + playing + '.' : without && at < 2 ? `Your capital ${esc(home.name)} is lost, but you are still in. Raise an army and take it back.` : at === 0 ? (o.attacks ? 'Buy and move in any order. Then drag an army onto an enemy to attack.' : 'Buy troops, and move your army to the edge of your land. You attack from there.') : at === 1 ? (o.attacks ? 'Your armies can attack again and again. Press Fortify when you are done.' : 'No more attacks possible. Press Fortify.') : 'Move troops up to 2 lands to guard what you took. Each moves once.';
     const main = at === 1 ? ['tofortify', 'Fortify', 'Stop attacking'] : ['end', 'End turn', at === 0 ? 'Without attacking' : n ? count(n, 'troop') + ' can move' : 'All done'];
     return `<div class="steps"><ol>${names.map((q, i) => `<li data-do="step" data-id="${i}" class="${i === at ? 'on' : i < at ? 'done' : ''}"${i === at ? ' aria-current="step"' : ''}><b>${i + 1}</b>${q}</li>`).join('')}</ol><p>${hint}</p></div>
       <button data-do="guide">${Icons.svg('guide', { size: 22 })}<span>Troops</span></button>
@@ -587,6 +588,7 @@
      opts = {map, troops, rules, me, bot(state) -> action, onState(state) for saving, onOver(state) for the end screen} */
   function connect(rootEl, Engine, state, opts) {
     let S = state, W = state, before = null, ui, fast = false; const me = opts.me || 0, cur = s => READ.current(s), over = s => s.phase === 'over' || s.winner != null, land = id => opts.map.territories.find(t => t.id === id), names = id => land(id).name;
+    const fate = f => f.winner === 'def' ? 'You held it.' : !Object.values(S.territories).some(t => t.owner === me) ? 'It was your last land: you are out.' : land(f.to).founder === me ? 'You lost your capital! You are still in: take it back.' : 'You lost it.';
     /* While you may still buy, the map already shows where troops could go: that is read from a peek at the war phase. */
     /* In step 1 everything is open at once: buying and moving (the engine's own step) and attacks (read from a peek at step 2). The first attack closes buying. */
     const legalNow = s => { const l = Engine.legal(s); W = s; if (l.phase !== 'buy') return l; const n = Engine.apply(s, { type: 'next' }).state; W = n; return Object.assign({}, l, { movesEndBuying: true, moves: l.moves.concat(Engine.legal(n).moves) }); };
@@ -618,14 +620,17 @@
       async endTurn() {
         before = null; fast = false; let g = 0; const news = [], t0 = Date.now(); while (cur(S) === me && !over(S) && g++ < 6) step({ type: 'next' }); refresh(true);
         const seat = cur(S); if (seat === me && !over(S)) return refresh();
-        while (cur(S) !== me && !over(S) && g++ < 600) { const who = cur(S); let a = opts.bot(S), ev; try { ev = step(a); } catch (e) { ev = step({ type: 'next' }); a = {}; }
-          const quick = fast || Date.now() - t0 > 4500, b = fights(ev), took = ev.find(e => e.type === 'capture');
+        /* without land there is no next turn of yours: the rivals then play the match to its end, shown in quick steps */
+        const out = () => READ.players(S)[me].alive === false; let said = false, n = 0;
+        while (cur(S) !== me && !over(S) && g++ < 30000) { const who = cur(S); let a = ++n > 250 ? { type: 'next' } : opts.bot(S), ev; try { ev = step(a); } catch (e) { ev = step({ type: 'next' }); a = {}; }
+          if (cur(S) !== who) n = 0; const quick = fast || out() || Date.now() - t0 > 4500, b = fights(ev), took = ev.find(e => e.type === 'capture');
           if (!quick && (a.type === 'attack' || a.type === 'strike')) { await ui.showOrder(a.from, a.to, who); }
-          if (!quick && (cur(S) !== who || took)) refresh(true);
-          for (const f of b) if (f.defOwner === me) { news.push(f); if (!quick) { ui.toast(`${ui.book.name(who)} attacks ${names(f.to)}. ${f.winner === 'def' ? 'You held it.' : 'You lost it.'}`); await wait(700); } }
+          if (out() ? !said || cur(S) !== who : !quick && (cur(S) !== who || took)) refresh(true);
+          if (out()) { if (!said) { said = true; const f = b[b.length - 1]; ui.toast(f ? `${ui.book.name(who)} took ${names(f.to)}. ${fate(f)}` : 'You have no land left: you are out.'); await wait(2200); } else if (cur(S) !== who) await wait(fast ? 0 : 60); }
+          for (const f of b) if (f.defOwner === me) { news.push(f); if (!quick) { ui.toast(`${ui.book.name(who)} attacks ${names(f.to)}. ${fate(f)}`); await wait(700); } }
           if (g % 12 === 0) await wait(0); }
         refresh(); if (over(S) && opts.onOver) opts.onOver(S); if (over(S)) return ui.toast(S.winner === me ? 'You win the match' : `${ui.book.name(S.winner)} wins the match`);
-        if (news.length) { const f = news.find(q => q.winner === 'atk') || news[0], lost = news.filter(q => q.winner === 'atk').length; ui.toast(news.length === 1 ? `${ui.book.name(f.atkOwner)} attacked ${names(f.to)}. ${lost ? 'You lost it.' : 'You held it.'}` : `Attacked ${news.length} times. You lost ${lost ? count(lost, 'territory', 'territories') : 'nothing'}.`, { label: 'Watch', run: () => ui.battle(f) }); }
+        if (news.length) { const gone = news.find(q => q.winner === 'atk' && land(q.to).founder === me && READ.land(S, q.to).owner !== me), f = gone || news.find(q => q.winner === 'atk') || news[0], lost = news.filter(q => q.winner === 'atk').length; ui.toast(gone || news.length === 1 ? `${ui.book.name(f.atkOwner)} attacked ${names(f.to)}. ${fate(f)}` : `Attacked ${news.length} times. You lost ${lost ? count(lost, 'territory', 'territories') : 'nothing'}.`, { label: 'Watch', run: () => ui.battle(f) }); }
         else ui.toast('Your turn. Nobody attacked you.');
       }
     };
@@ -638,6 +643,7 @@
   function follow(rootEl, Engine, first, opts) {
     const me = opts.me, queue = []; let S = first.game.state, msg = first, W = S, shown = first.v, busy = false, waiting = [], ui, sending = false;
     const cur = s => READ.current(s), over = s => s.phase === 'over', land = id => opts.map.territories.find(t => t.id === id), names = id => land(id).name;
+    const fate = f => f.winner === 'def' ? 'You held it.' : !Object.values(S.territories).some(t => t.owner === me) ? 'It was your last land: you are out.' : land(f.to).founder === me ? 'You lost your capital! You are still in: take it back.' : 'You lost it.';
     const myTurn = () => !over(S) && msg.game && msg.game.waiting.includes(me) && !msg.game.botFinishing && msg.room.status === 'playing';
     const legalNow = s => { const l = Engine.legal(s); W = s; if (l.phase !== 'buy') return l; const n = Engine.apply(s, { type: 'next' }).state; W = n; return Object.assign({}, l, { movesEndBuying: true, moves: l.moves.concat(Engine.legal(n).moves) }); };
     const refresh = () => { const mine = myTurn(), l = mine ? legalNow(S) : { buy: [], moves: [], phase: S.phase }; ui.update(S, l, { over: over(S), online: true, busy: !mine, buyClosed: l.phase !== 'buy' }); tick(); };
@@ -653,7 +659,7 @@
         else if (!hurry) { ui.focusOn(f.from, f.to); await ui.showOrder(f.from, f.to, f.atkOwner, 420); }
       }
       refresh();
-      for (const f of b) if (f.defOwner === me) { ui.toast(`${ui.book.name(f.atkOwner)} ${f.kind === 'strike' ? 'bombarded' : 'attacked'} ${names(f.to)}. ${f.kind === 'strike' ? '' : f.winner === 'def' ? 'You held it.' : 'You lost it.'}`, { label: 'Watch', run: () => ui.battle(f) }); if (!hurry) await wait(900); }
+      for (const f of b) if (f.defOwner === me) { ui.toast(`${ui.book.name(f.atkOwner)} ${f.kind === 'strike' ? 'bombarded' : 'attacked'} ${names(f.to)}. ${f.kind === 'strike' ? '' : fate(f)}`, { label: 'Watch', run: () => ui.battle(f) }); if (!hurry) await wait(900); }
       if (over(S)) { if (!over(before) && opts.onOver) opts.onOver(S); return; }
       if (cur(S) === me && cur(before) !== me && !b.some(f => f.defOwner === me)) ui.toast('Your turn');
       timeUp(m, msgBefore);
