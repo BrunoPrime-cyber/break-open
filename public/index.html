@@ -18,7 +18,7 @@ html,body{margin:0;height:100%;background:#3F616B;overflow:hidden;overscroll-beh
 .app .name h1{font-size:34px;line-height:1.05;font-weight:800;margin:0}
 .app .name p{font-size:15px;margin:2px 0 0}
 .card{position:relative;flex:none;background:var(--film);border-top:4px solid #1F55A5;max-height:76%;overflow-y:auto;padding:14px 16px calc(16px + var(--sab));display:grid;gap:14px;max-width:560px;width:100%;margin:0 auto}
-.card .stick{position:sticky;bottom:0;box-shadow:0 0 0 10px var(--film)}
+.card .stick{position:sticky;bottom:0;box-shadow:0 0 0 10px var(--film),0 10px 0 10px var(--film)}
 .card fieldset{border:0;padding:0;margin:0;min-width:0}
 .card legend{padding:0;margin-bottom:6px;font-weight:800;font-size:15px}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
@@ -36,7 +36,7 @@ html,body{margin:0;height:100%;background:#3F616B;overflow:hidden;overscroll-beh
 .three{list-style:none;padding:0;margin:0;display:grid;gap:8px;counter-reset:s}.three li{counter-increment:s;position:relative;padding:8px 10px 8px 46px;background:#F1F4EF}.three li::before{content:counter(s);position:absolute;left:10px;top:9px;width:26px;height:26px;display:grid;place-items:center;border-radius:50%;background:#1F55A5;color:#fff;font-weight:800}
 .quiet2{color:var(--soft);font-size:14px}
 .extra{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 16px 16px;background:var(--film)}
-.war .extra button{border:2px solid var(--ink);min-height:48px;font-weight:800}
+.extra p{grid-column:1/-1;font-size:14px;line-height:1.3}.war .extra button{border:2px solid var(--ink);min-height:48px;font-weight:800}
 .roll.two{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;width:54px}.roll.two .die{width:25px;height:25px}
 .app .name{pointer-events:none}
 .card input{font:inherit;font-size:18px;width:100%;min-height:50px;padding:0 12px;border:2px solid var(--line);background:#fff;color:var(--ink);-webkit-user-select:text;user-select:text;border-radius:0}.card input:focus{outline:3px solid #1F55A5;outline-offset:0;border-color:#1F55A5}
@@ -108,7 +108,7 @@ function result(s) {
 /* the match map: only the players' home capitals are capitals, each in its founder's colour */
 let mapKey = '', mapNow = null;
 const DATA_MAP = () => { const k = match.map + match.homes.join(); if (k !== mapKey) { mapKey = k; const m = MAPS[match.map].data; mapNow = Object.assign({}, m, { territories: m.territories.map(t => { const p = match.homes.indexOf(t.id); return Object.assign({}, t, { capital: p >= 0 }, p >= 0 ? { founder: p, flag: WarUI.PALETTE[p] } : {}); }) }); } return mapNow; };
-const extra = () => `<div class="extra"><button data-go="sound">${Sound.muted ? 'Turn sound on' : 'Turn sound off'}</button><button data-go="${window.Online && Online.on ? 'netleave' : 'home'}">Leave match</button></div>`;
+const extra = () => `<div class="extra">${window.Online && Online.on ? Online.about() : ''}<button data-go="sound">${Sound.muted ? 'Turn sound on' : 'Turn sound off'}</button><button data-go="${window.Online && Online.on ? 'netleave' : 'home'}">Leave match</button></div>`;
 /* sound: your own actions in full, rivals only when they touch you */
 let lastBuy = 0;
 function hear(ev) {
