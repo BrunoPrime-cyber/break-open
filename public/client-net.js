@@ -140,7 +140,7 @@
     }
 
     async function read(mine) {
-      const ctl = (stream = new AbortController()), slow = setTimeout(() => ctl.abort(), 20000); // no answer at all: try a new line
+      const ctl = (stream = new AbortController()), slow = setTimeout(() => ctl.abort(), 7000); // no answer at all: try a new line
       asked = Math.max(asked + 1, Date.now()); // when this line was asked for: an unlocked phone may ask twice at once, and only the last one counts
       const r = await fetch(`${base}/api/stream?code=${encodeURIComponent(seat.code)}&at=${asked}`, {
         headers: { Authorization: `Bearer ${seat.token}`, Accept: 'text/event-stream' }, signal: stream.signal, cache: 'no-store',

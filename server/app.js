@@ -147,8 +147,9 @@ function createApp(opts = {}) {
   const holds = (s, hash) => s.hash !== null && (s.hash === hash || s.other === hash);
   const seatOf = (room, hash) => room.seats.find((s) => holds(s, hash)) || null;
   const calledLike = (s, name) => s.name.toLowerCase() === name.toLowerCase() || s.name.toLowerCase().replace(/ \d$/, '') === name.toLowerCase();
+  const byName = (seats, name) => seats.find((s) => s.name === name) || seats.find((s) => calledLike(s, name));
   // The seat of someone who comes back with the same name from another browser. The first browser keeps its right to the seat.
-  const lostSeat = (room, name) => room.seats.find((s) => isHuman(s) && !s.stream && Date.now() - s.goneAt > set.lostMs && calledLike(s, name));
+  const lostSeat = (room, name) => byName(room.seats.filter((s) => isHuman(s) && !s.stream && Date.now() - s.goneAt > set.lostMs), name);
   const botPlays = (room, s) => !isHuman(s) || s.away || room.handed.get(s.player) === turns.key(room.state);
   const paused = (room) => !connected(room) || Date.now() < room.holdUntil;
 
@@ -521,7 +522,7 @@ function createApp(opts = {}) {
     room.hostId = next ? next.id : null;
   }
 
-  function onRoom(room, seat, b) {
+  function onRoom(room, seat, b, hash) {
     if (b.op === 'name') {
       if (room.status === 'playing') throw new Refused('running');
       const others = room.seats.filter((s) => s !== seat).map((s) => s.name);
@@ -529,7 +530,8 @@ function createApp(opts = {}) {
       if (others.includes(n)) throw new Refused('nameTaken');
       seat.name = n;
     } else if (b.op === 'leave') {
-      vacate(room, seat);
+      if (seat.other && seat.hash === hash) Object.assign(seat, { hash: seat.other, other: null }); // a late message: the same person is already back in from another browser
+      else vacate(room, seat);
     } else {
       if (seat.id !== room.hostId && b.op !== 'again') throw new Refused('hostOnly', 403);
       if (Date.now() < room.holdUntil) throw new Refused('comingBack', 409);
@@ -605,7 +607,7 @@ function createApp(opts = {}) {
     const name = cleanName(b.name, 'Player');
     if (room.status === 'lobby' && room.seats.length < room.settings.seats) newSeat(room, name, hash);
     else {
-      const free = room.seats.filter((s) => s.open), mine = free.find((s) => calledLike(s, name)), lost = mine ? null : lostSeat(room, name);
+      const free = room.seats.filter((s) => s.open), mine = byName(free, name), lost = mine ? null : lostSeat(room, name);
       if (lost) lost.other = hash;
       else if (free.length) Object.assign(mine || free[0], { hash, open: false, away: false, goneAt: Date.now(), done: new Map() });
       else throw new Refused(room.status === 'lobby' ? 'full' : 'started', 409);
@@ -771,7 +773,7 @@ function createApp(opts = {}) {
     if (seat.stream) seat.stream.heard = Date.now();
     if (route === 'ping') return reply(res, 200, { ok: true, v: room.v, line: !!seat.stream }); // so that a phone notices when its line is dead
     if (route === 'act') return reply(res, 200, onAct(room, seat, b));
-    if (route === 'room') return reply(res, 200, onRoom(room, seat, b));
+    if (route === 'room') return reply(res, 200, onRoom(room, seat, b, hash));
     throw new Refused('badMessage', 404);
   }
 
