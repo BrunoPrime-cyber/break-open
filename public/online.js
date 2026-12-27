@@ -8,17 +8,19 @@
   const linkTo = c => `${location.origin}${location.pathname}?r=${c}`;
   const Online = {
     on: false,
+    about: () => last && last.room.status === 'playing' ? `<p>Room code <b>${esc(last.room.code)}</b>. If you leave, a bot plays your army until you come back with this code.</p>` : '',
     boot() {
       A = root.App; name = A.store.get(NAME) || '';
       net = root.Net.create({ url: base, slot: 'breakopen.seat', onView: seen, onStatus: status, onUpdate: () => location.reload() });
       net.resume().then(had => { if (had && asked && net.code() !== asked) { net.room('leave').catch(() => {}); } if (had) { Online.on = true; if (!last) wait('Returning to your room…'); } else if (asked) door(); });
       document.addEventListener('input', e => { if (e.target.id === 'nm') { name = e.target.value.slice(0, 16); A.store.set(NAME, name); } if (e.target.id === 'cd') { e.target.value = code = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); } });
       document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'cd') join(); });
+      root.addEventListener('offline', () => { if (Online.on) banner('No connection. Trying again…'); });      // cleared when the line is back
     },
     click(go, b) {
       if (go === 'back' && Online.on && last && last.room.status === 'lobby') { lobby(last); return true; }
       if (b.dataset.net) { set(b.dataset.net, b.dataset.v); return true; }
-      const f = { online: () => { note = ''; door(); }, create, join, share, netstart: () => room('start'), netagain: () => room('again'), netarmy: () => { A.pick.faction = b.dataset.v; A.keep(); room('faction', { faction: b.dataset.v }); }, netleave: leave, netfree: () => room('free', { seat: b.dataset.seat }), netlook: () => A.hide() }[go];
+      const f = { online: () => { note = ''; door(); }, create, join, share, netstart: () => room('start'), netagain: () => room('again'), netarmy: () => { A.pick.faction = b.dataset.v; A.keep(); room('faction', { faction: b.dataset.v }); }, netleave: () => leave(b), netfree: () => room('free', { seat: b.dataset.seat }), netlook: () => A.hide() }[go];
       if (!f) return false; f(); return true;
     }
   };
@@ -41,7 +43,8 @@
   const join = () => { if (code.length !== 4) { note = 'A room code has 4 letters.'; return door(); } enter(() => net.join(code, name || 'Player', A.pick.faction), 'Joining…'); };
   async function room(op, more) { try { await net.room(op, more); note = ''; } catch (e) { fail(e); if (ui && last && last.game) ui.toast(note); else if (last) lobby(last); } }
   const set = (key, v) => room('settings', { settings: { [key]: /^\d+$/.test(v) ? +v : v } });
-  function leave() { net.room('leave').catch(() => {}); setTimeout(() => { if (Online.on) gone(''); }, 1500); if (!last) gone(''); }
+  /* in a running match one stray tap must not hand your army to a bot */
+  function leave(b) { if (b && b.closest('.extra') && last && last.room.status === 'playing' && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to leave'; return; } net.room('leave').catch(() => {}); setTimeout(() => { if (Online.on) gone(''); }, 1500); if (!last) gone(''); }
   async function share() {
     const url = linkTo(last.room.code), text = `Play Break Open with me. Room ${last.room.code}`;
     try { if (navigator.share) { await navigator.share({ title: 'Break Open', text, url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
@@ -74,7 +77,7 @@
       const slim = Object.assign({}, map, { territories: map.territories.map(t => { const c = Object.assign({}, t); delete c.path; return c; }) });
       data = { map: slim, troops: A.TROOPS, factions: A.ARMIES, rules: Object.assign({}, DATA.rules, { capitalsToWin: g.homes.length }) }; full(m); A.as(me); A.hide();
       Feel.setup({ troops: A.TROOPS, map, me, color: o => o == null ? null : colors[o] });
-      ui = root.ui = WarUI.follow(box, Engine, m, { map, troops: A.TROOPS, factions: A.ARMIES, rules: data.rules, me, extra: A.extra, send: a => net.send(a), onEvents: A.hear,
+      ui = root.ui = WarUI.follow(box, Engine, m, { map, troops: A.TROOPS, factions: A.ARMIES, rules: data.rules, me, extra: A.extra, tips: A.tips, send: a => net.send(a), onEvents: A.hear,
         onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el), onBattle: f => { if (f.winner === 'atk' && f.kind !== 'strike') Sound.play(map.territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); }, onOver: s => { over = s; setTimeout(() => result(), 700); } });
       Sound.bed(true);
       if (g.state.phase === 'over') { over = g.state; result(); }

@@ -32,6 +32,13 @@
     const bars = (ter) => (troops.terrain[ter] || {}).bars || [];
     const crewOf = (list, ter, leave) => list.filter((t) => fights(t) && !bars(ter).includes(t.unit)).sort((a, b) => worth(b) - worth(a)).slice(0, Math.max(0, list.length - (leave == null ? side.rules.mustLeave : leave)));
 
+    // Truces. still: no attack on this player is possible this turn or next, so his land is not worth preparing for.
+    // safe: he cannot attack me before my next turn. In the last round of a truce that is so only for the one who accepted it.
+    const bound = (p, q) => (S.truces && S.truces.pacts.find((x) => (x.a === p && x.b === q) || (x.b === p && x.a === q))) || null, pact = (q) => (q == null ? null : bound(me, q));
+    const asked = (q) => !!S.truces && S.truces.offers.some((x) => x.from === me && x.to === q);      // offered this turn: then he is not attacked this turn either
+    if (S.truces) legal.moves = legal.moves.filter((m) => m.kind === 'move' || !asked(at(m.to).owner));
+    const still = (q) => { const x = pact(q); return x ? x.left > 1 : asked(q); }, safe = (q) => { const x = pact(q); return !!x && (x.left > 1 || x.b === me); };
+
     // the stronger I am than an opponent, the more losses I accept to finish him
     const force = S.players.map((_, p) => T.filter((t) => at(t.id).owner === p).reduce((n, t) => n + army(at(t.id).troops), 0));
     const push = (foe) => (foe == null || !L.guard ? 0 : Math.max(0, Math.min(1, (force[me] / Math.max(4, force[foe]) - 1.2) / 1.6)));
@@ -43,11 +50,11 @@
       if (t.capital) v += 16 * Y.cap + (!mine(id) && myCaps >= goal - 1 ? 200 : 0);
       v += got === group.length - 1 ? total(c.bonus) * 2.2 * Y.cont : 1.6 * Y.cont * got / group.length;
       if (foe != null && foe !== me) { if (group.every((q) => at(q.id).owner === foe)) v += total(c.bonus); if (lands[foe] === 1) v += 5; if (caps.filter((q) => at(q.id).owner === foe).length >= goal - 1) v += 6; }
-      return v * (foe == null ? Y.free : foe === me ? 1 : Y.foe);
+      return still(foe) ? .1 : v * (foe == null ? Y.free : foe === me ? 1 : Y.foe);
     };
     // the best attack a neighbour could make on this land next turn, given who stands there
-    const threat = (id, guard) => { let w = 0; for (const n of near(id)) { const q = at(n); if (q.owner == null || q.owner === me) continue; w = Math.max(w, odds(crewOf(q.troops, by[id].terrain, leaves(q.owner)), guard, by[id].terrain)); } return w; };
-    const front = (id) => near(id).some((n) => !mine(n)), hot = (id) => near(id).some((n) => !mine(n) && at(n).owner != null);
+    const threat = (id, guard) => { let w = 0; for (const n of near(id)) { const q = at(n); if (q.owner == null || q.owner === me || safe(q.owner)) continue; w = Math.max(w, odds(crewOf(q.troops, by[id].terrain, leaves(q.owner)), guard, by[id].terrain)); } return w; };
+    const front = (id) => near(id).some((n) => !mine(n) && !still(at(n).owner)), hot = (id) => near(id).some((n) => !mine(n) && at(n).owner != null && !safe(at(n).owner));
     const dist = {}; { const q = own.filter(front); q.forEach((i) => { dist[i] = 0; }); for (let k = 0; k < q.length; k++) for (const n of near(q[k])) if (mine(n) && dist[n] == null) { dist[n] = dist[q[k]] + 1; q.push(n); } }
 
     // send troops that are not needed where they stand towards the places that need them
@@ -71,7 +78,31 @@
       return best && best.a;
     }
 
+    /* Truces, in this order: answer an offer, break one for a great prize, now and then offer one. truces: false = leave them all alone.
+       An offer is taken from someone stronger, or when somebody else is at the door; never close to the end, nor when either of the two would have nobody left to fight. */
+    function diplomacy() {
+      const legalT = legal.truces, alive = (q) => S.players[q].alive, others = S.players.map((_, q) => q).filter((q) => q !== me && alive(q)), meets = (q) => own.some((id) => near(id).some((n) => at(n).owner === q));
+      const capsOf = (q) => caps.filter((t) => at(t.id).owner === q).length, close = (q) => capsOf(q) >= goal - 1;
+      const pts = rules.turnLimit > 0 && rules.turnLimit - S.turn < 4 ? E.points(S) : null, ahead = (q) => !!pts && pts[q] === Math.max(...pts), liar = (q) => S.truces && S.truces.broke[q] != null && S.turn - S.truces.broke[q] < 8;
+      const want = (q) => {
+        const rest = others.filter((r) => r !== q && !pact(r)); if (close(me) || close(q) || ahead(q) || liar(q) || !rest.length || !others.some((r) => r !== q && !bound(q, r))) return 0;
+        return force[q] > force[me] * 1.1 ? .9 : rest.some(meets) ? (force[q] > force[me] * .7 ? .75 : .4) : .1;
+      };
+      for (const q of legalT.answer) return { type: rnd('answer', q) < want(q) ? 'truceAccept' : 'truceRefuse', who: q };
+      if (L.guard) for (const q of legalT.end) {      // ask what the best attack would be without the truce, and break it only for a capital that is all but certain, or to stop a winner
+        const doom = close(q); if (!doom && !caps.some((t) => at(t.id).owner === q && near(t.id).some(mine))) continue;
+        let s = E.apply(E.apply(S, { type: 'truceBreak', who: q }).state, { type: 'next' }).state;
+        for (let k = 0; k < 4; k++) { const a = next(s, Object.assign({}, o, { truces: false })); if (a.type === 'strike' && at(a.to).owner === q) { s = E.apply(s, a).state; continue; }
+          if (a.type === 'attack' && at(a.to).owner === q && (doom || (by[a.to].capital && E.forecast(s, a, 200) >= .85))) return { type: 'truceBreak', who: q }; break; }
+      }
+      if (S.turn > 1 && S.turn % 4 === Math.floor(hash(seed, me, 'slot') * 4) && !(S.truces && S.truces.offers.some((x) => x.from === me)) && rnd('offer') < .6) {
+        const q = legalT.offer.filter((r) => meets(r) && want(r) >= .75).sort((a, b) => force[b] - force[a])[0]; if (q != null) return { type: 'truceOffer', who: q };
+      }
+      return null;
+    }
+
     if (S.phase === 'buy') {
+      const word = legal.truces && (o || {}).truces !== false && diplomacy(); if (word) return word;
       const spots = own.filter((id) => at(id).troops.length < troops.stack).map((id) => ({ id, s: front(id) ? Math.max(...near(id).filter((n) => !mine(n)).map((n) => value(n) * (at(n).owner == null ? .7 : 1))) + (hot(id) ? 5 : 0) + (by[id].capital ? 6 : 0) : by[id].capital ? 1 : -1 })).sort((a, b) => b.s - a.s).slice(0, 5);
       const nowDry = S.players[me].res, all = own.flatMap((id) => at(id).troops), have = {}; all.forEach((t) => { have[t.unit] = (have[t.unit] || 0) + 1; });
       let best = null;
@@ -80,7 +111,7 @@
         const u = unit[b.unit], A = at(id).troops, n = { id: -1, unit: u.id, hp: u.hp, xp: 0 }, c = total(side.price[u.id] || u.cost); let gain = 0;
         if (u.range) { // guns behind the front: worth it while there is something big to soften, but only a few of them
           const guns = all.filter((t) => unit[t.unit].range).length, reach = new Set(near(id)); if (u.range > 1) [...reach].forEach((q) => near(q).forEach((r) => reach.add(r)));
-          const big = Math.max(0, ...[...reach].filter((q) => !mine(q)).map((q) => at(q).troops.reduce((s, t) => s + (u.hit[t.unit] <= 3 ? 1.3 : .75), 0))); gain = Math.min(5, big) * 1.7 * (u.strikeDice || 1) / 2 * (guns * 4.5 < all.length && A.filter((t) => unit[t.unit].range).length < 2 ? 1 : .08) + (A.some(fights) ? 0 : -3);
+          const big = Math.max(0, ...[...reach].filter((q) => !mine(q) && !still(at(q).owner)).map((q) => at(q).troops.reduce((s, t) => s + (u.hit[t.unit] <= 3 ? 1.3 : .75), 0))); gain = Math.min(5, big) * 1.7 * (u.strikeDice || 1) / 2 * (guns * 4.5 < all.length && A.filter((t) => unit[t.unit].range).length < 2 ? 1 : .08) + (A.some(fights) ? 0 : -3);
         } else {
           for (const q of near(id)) if (!mine(q)) { const d = at(q).troops, ter = by[q].terrain; gain = Math.max(gain, (odds(crewOf(A.concat(n), ter), d, ter) - odds(crewOf(A, ter), d, ter)) * value(q)); }
           if (hot(id) && (L.guard || !by[id].capital)) gain += (threat(id, A) - threat(id, A.concat(n))) * value(id);

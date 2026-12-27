@@ -2,11 +2,12 @@
 // What one player may know. Fields are allowed one by one: anything new in the engine stays on the server until it is added here.
 // Which troops are hidden is decided by engine.view; this file adds other players' resources, the events and the dice.
 
-const SHOWN = ['v', 'turn', 'player', 'phase', 'winner', 'reason', 'points'];
+const SHOWN = ['v', 'turn', 'player', 'phase', 'winner', 'reason', 'points', 'truces'];
 const HANDLED = ['players', 'territories', 'opening', 'buildAt', 'data', 'rng', 'seed', 'nextId']; // treated below, or never sent
 const EVENT = ['type', 'player', 'turn', 'phase', 'at', 'from', 'to', 'troop', 'unit', 'troops', 'kind', 'enemy', 'terrain', 'attackers', 'defenders', 'winner', 'outcome',
-  'round', 'hits', 'burned', 'heals', 'healed', 'by', 'hp', 'rank', 'name', 'side', 'reason', 'capital', 'continent', 'points'];
+  'round', 'hits', 'burned', 'heals', 'healed', 'by', 'hp', 'rank', 'name', 'side', 'reason', 'capital', 'continent', 'points', 'left'];
 const OWN_ONLY = ['income', 'upkeep', 'trade']; // events that tell what someone has in stock
+const BETWEEN = ['offer', 'refuse', 'lapse']; // truce news for the two players concerned; that a truce is made, broken or over is told to everyone
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 const unknown = (state) => Object.keys(state).filter((k) => !SHOWN.includes(k) && !HANDLED.includes(k));
@@ -38,8 +39,10 @@ module.exports = function makeView(engine) {
     const out = [];
     for (const e of list) {
       if (e.player !== player && OWN_ONLY.includes(e.type)) continue;
+      if (e.type === 'truce' && e.player !== player && e.enemy !== player && BETWEEN.includes(e.kind)) continue;
       if (e.troop !== undefined && !open(e.troop)) continue;
       const c = e.player === player ? { ...e } : pick(e, EVENT);
+      if (e.type === 'truce' && e.paid && e.enemy === player) c.paid = e.paid; // what a broken truce paid is known to the two of them
       if (c.by !== undefined && e.type === 'heal' && !open(c.by)) c.by = null;
       let gone = false;
       for (const k of ['troops', 'healed', 'attackers', 'defenders']) {

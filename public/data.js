@@ -466,6 +466,8 @@ const DATA = {
   ]
  },
  "healIn": "city",
+ "truceRounds": 3,
+ "trucePrice": 2,
  "homeBoost": {
   "wells": {
    "food": 7,

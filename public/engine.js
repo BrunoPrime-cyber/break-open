@@ -12,6 +12,7 @@
   const RULES = {                         // the contract's working defaults, for fields rules.json leaves out
     capitalsToWin: 0, holdCapitals: true, turnLimit: 0, capitalNeeds: '', mustLeave: 1, seaRoll: 0,
     build: 'any', freshActs: true, foodFree: 8, heal: 1, fuelOnUse: false,
+    truceRounds: 0, trucePrice: 2,        // truces: how long they last (0 = there are none) and how much of each resource breaking one costs
   };
   const KNOWN = {                         // every field of rules.json the engine reads; check() warns about any other
     rules: [...Object.keys(RULES), 'start', 'startTroops', 'baseIncome', 'capitalIncome', 'turnLimitByPlayers', 'startSets', 'bank', 'points', 'setup', 'notes', 'healIn', 'homeBoost'],
@@ -482,6 +483,7 @@
     s.buildAt = null;
     g.events.push({ type: 'turn', turn: s.turn, player: p });
     if (D.rules.holdCapitals && enoughCapitals(g, p)) { win(g, p, 'capitals'); return; }
+    if (s.truces) truceRound(g, p);
     const healed = [];
     for (const at of mine) g.terr(at).troops.forEach((t, i) => {
       const rest = !own.healIn || D.ts[D.at[at]].terrain === own.healIn, hp = Math.max(t.hp, Math.min(maxHpOf(T, t), t.hp + (rest ? own.heal : 0)));
@@ -530,6 +532,7 @@
 
   function endTurn(g) {
     const { s, T, D } = g, p = s.player;
+    if (s.truces) dropOffers(g, p, (o) => o.to === p);
     if (T.hasEnd) for (const t of D.ts) if (s.territories[t.id].owner === p) for (let i = 0; i < g.terr(t.id).troops.length; i++) {
       const u = unitOf(T, g.terr(t.id).troops[i]);
       if (u.rule.endTurn) u.rule.endTurn(g, t.id, i, u.v, u);
@@ -539,6 +542,59 @@
     if (D.rules.turnLimit > 0 && turn > D.rules.turnLimit) { winOnPoints(g); return; }          // P11
     s.turn = turn; s.player = q; s.phase = 'buy';
     startTurn(g);
+  }
+
+  // ───────────────────────── truces ─────────────────────────
+  // state.truces exists only once somebody has used one: { offers: [{ from, to }], pacts: [{ a, b, left }], broke: { player: round } }.
+  // a offered and b accepted. One round is over when b's turn starts again, so each side is bound for the same number of its own turns.
+  // Never changed in place. Every change is told by an event { type: 'truce', kind: offer | accept | refuse | lapse | broken | over, player, enemy }.
+  const NO_TRUCES = { offers: [], pacts: [], broke: {} };
+  const pactOf = (s, p, q) => (s.truces && s.truces.pacts.find((x) => (x.a === p && x.b === q) || (x.a === q && x.b === p))) || null;
+  const offerOf = (s, from, to) => (s.truces && s.truces.offers.find((o) => o.from === from && o.to === to)) || null;
+  const setTruces = (g, change) => { g.s.truces = Object.assign({}, NO_TRUCES, g.s.truces, change); };
+  const tellTruce = (g, kind, player, enemy, more) => g.events.push(Object.assign({ type: 'truce', kind, player, enemy }, more));
+  // Why these two can have no truce, as [code, text], or null. A truce must never stand in the way of a win.
+  function truceBar(s, D, p, q) {
+    if (!(D.rules.truceRounds > 0)) return ['off', 'There are no truces in this match.'];
+    for (const x of [q, p]) if (!s.players[x].alive) return ['out', `${s.players[x].name} is out of the match.`];
+    if (s.players.filter((x) => x.alive).length < 3) return ['two', 'Only two players are left, so there can be no truce.'];
+    const caps = D.ts.filter((t) => t.capital).map((t) => s.territories[t.id].owner);
+    if (caps.length && caps.every((o) => o === p || o === q)) return ['capitals', 'The two of you hold every capital, so there can be no truce.'];
+    return null;
+  }
+  // After land has changed hands: ends every truce and offer that may no longer be.
+  function checkTruces(g) {
+    const { s, D } = g, bar = (p, q) => truceBar(s, D, p, q), pacts = s.truces.pacts.filter((x) => {
+      const why = bar(x.a, x.b);
+      if (why) tellTruce(g, 'over', x.a, x.b, { reason: why[0] });
+      return !why;
+    });
+    setTruces(g, { pacts, offers: s.truces.offers.filter((o) => !bar(o.from, o.to)) });
+  }
+  function truceRound(g, p) {
+    const pacts = g.s.truces.pacts.map((x) => (x.b === p ? Object.assign({}, x, { left: x.left - 1 }) : x));
+    for (const x of pacts) if (x.left <= 0) tellTruce(g, 'over', x.a, x.b, { reason: 'time' });
+    setTruces(g, { pacts: pacts.filter((x) => x.left > 0) });
+  }
+  // Offers that player p leaves unanswered at the end of the turn, or makes void by an attack.
+  function dropOffers(g, p, which) {
+    const gone = g.s.truces.offers.filter(which);
+    if (!gone.length) return;
+    setTruces(g, { offers: g.s.truces.offers.filter((o) => !gone.includes(o)) });
+    for (const o of gone) tellTruce(g, 'lapse', p, o.from === p ? o.to : o.from, o.from === p ? { reason: 'attack' } : {});
+  }
+  const noOffersAfter = (g, p, foe) => { if (g.s.truces && foe != null) dropOffers(g, p, (o) => (o.from === p && o.to === foe) || (o.from === foe && o.to === p)); };
+  // Checks the other player named in a truce action.
+  function rival(g, a) {
+    const { s } = g, q = a.who;
+    if (!Number.isInteger(q) || q < 0 || q >= s.players.length || q === s.player) g.no('unknown', {}, 'Choose another player.');
+    return { p: s.player, q, no: (code, msg, n) => g.no('truce.' + code, n == null ? { player: s.players[q].name } : { player: s.players[q].name, n }, msg) };
+  }
+  function answered(g, a) {
+    const { p, q, no } = rival(g, a);
+    if (!offerOf(g.s, q, p)) no('noOffer', `${g.s.players[q].name} has no open offer for you.`);
+    setTruces(g, { offers: g.s.truces.offers.filter((o) => o.from !== q || o.to !== p) });
+    return { p, q };
   }
 
   // ───────────────────────── starting a game ─────────────────────────
@@ -665,7 +721,7 @@
   };
 
   function legal(state) {
-    const D = prep(state.data), T = D.T, p = state.player, side = sideOf(state, D, p), out = { phase: state.phase, buy: [], moves: [], trade: false, canEnd: state.phase !== 'over' };
+    const D = prep(state.data), T = D.T, p = state.player, side = sideOf(state, D, p), out = { phase: state.phase, buy: [], moves: [], trade: false, canEnd: state.phase !== 'over', truces: { offer: [], answer: [], end: [] } };
     const step = state.phase, marching = step === 'buy' || step === 'fortify';      // buy = build and move, war = attack, fortify = move once more
     if (step === 'buy') {
       const res = state.players[p].res;
@@ -675,6 +731,12 @@
       }
       out.trade = !!D.bank && D.resources.length > 1 && D.resources.some((k) => res[k] >= D.bank.give);
     }
+    if (step !== 'over' && D.rules.truceRounds > 0) state.players.forEach((_, q) => {
+      if (q === p || !state.players[q].alive) return;
+      if (offerOf(state, q, p)) out.truces.answer.push(q);
+      else if (pactOf(state, p, q)) { if (step !== 'fortify') out.truces.end.push(q); }
+      else if (step === 'buy' && !offerOf(state, p, q) && !truceBar(state, D, p, q)) out.truces.offer.push(q);
+    });
     if (step !== 'over') {
       const res = state.players[p].res, id = (t) => t.id;
       const offer = (m, able, room) => {
@@ -698,7 +760,7 @@
           for (const [j, d] of dist) {
             if (j === i) continue;
             const land = D.ts[j], to = land.id, there = state.territories[to], hostile = there.owner !== p;
-            if (hostile === marching) continue;
+            if (hostile === marching || (hostile && pactOf(state, p, there.owner))) continue;
             const room = Math.min(spare, hostile ? T.stack : T.stack - there.troops.length);
             if (room <= 0) continue;
             const empty = hostile && !there.troops.some((t) => visible(T, t));
@@ -708,7 +770,7 @@
         }
         if (range && !marching) for (let j = 0; j < D.n; j++) {
           const d = D.hops[i * D.n + j], there = state.territories[D.ts[j].id];
-          if (j === i || d > range || there.owner === p) continue;
+          if (j === i || d > range || there.owner === p || pactOf(state, p, there.owner)) continue;
           const foes = there.troops.filter((t) => visible(T, t));
           offer({ from, to: D.ts[j].id, kind: 'strike', units: null, max: 0 }, ready.filter((t, k) => us[k].range >= d && canHitAny(T, us[k], foes)), T.stack);
         }
@@ -727,6 +789,8 @@
     if (from.owner !== p) g.no('unknown', {}, `${g.name(a.from)} is not yours.`);
     if (i === j) g.no('unknown', {}, 'Choose a different territory to go to.');
     if (hostile && to.owner === p) g.no('attack.yours', { to: a.to }, `${g.name(a.to)} is already yours.`);
+    const pact = hostile && pactOf(s, p, to.owner);
+    if (pact) g.no('truce.holds', { player: s.players[to.owner].name, n: pact.left }, `You have a truce with ${s.players[to.owner].name}. Rounds left: ${pact.left}. Break it first to attack.`);
     if (!hostile && to.owner !== p) g.no('move.notYours', { to: a.to }, `${g.name(a.to)} is not yours. Attack it instead.`);
     if (!Array.isArray(a.units) || !a.units.length) g.no('act.none', {}, 'Choose at least one troop.');
     if (new Set(a.units).size !== a.units.length) g.no('unknown', {}, 'The same troop was chosen twice.');
@@ -868,6 +932,7 @@
       const { chosen, foes, burned, opts } = order(g, a);
       burn(g, a, burned);
       const f = battle(g, a, chosen, foes, opts), foe = g.terr(a.to).owner;
+      noOffersAfter(g, g.s.player, foe);
       const mine = new Map(aftermath(g, f.attackers, f.kills, g.s.player, a.from, false).map((t) => [t.id, g.moved(t, true)]));
       const theirs = new Map(aftermath(g, f.defenders, f.kills, foe, a.to, false).map((t) => [t.id, t]));
       const settle = (at, fought, now) => { const t = g.touch(at); t.troops = t.troops.filter((x) => !fought.includes(x) || now.has(x.id)).map((x) => now.get(x.id) || x); };
@@ -877,6 +942,7 @@
       const { s, D, T } = g, p = s.player, { chosen, burned, opts } = order(g, a), land = D.ts[D.at[a.to]], foes = g.terr(a.to).troops, foe = g.terr(a.to).owner;
       let team = chosen, back = null;     // foes includes troops the attacker could not see
       burn(g, a, burned);
+      noOffersAfter(g, p, foe);
       if (foes.length) {
         const f = battle(g, a, chosen, foes, opts), won = f.winner === 'atk';
         team = aftermath(g, f.attackers, f.kills, p, a.to, won);
@@ -905,6 +971,36 @@
       }
       if (s.players.filter((x) => x.alive).length === 1) win(g, p, 'last');
       else if (!D.rules.holdCapitals && enoughCapitals(g, p)) win(g, p, 'capitals');
+      else if (s.truces) checkTruces(g);
+    },
+    // Truces. "who" is the other player's number.
+    truceOffer(g, a) {
+      const { s, D } = g, { p, q, no } = rival(g, a), name = s.players[q].name, bar = truceBar(s, D, p, q);
+      if (bar) no(bar[0], bar[1]);
+      if (s.phase !== 'buy') no('phase', 'You can offer a truce only in step 1, Build and move.');
+      if (pactOf(s, p, q)) no('already', `You already have a truce with ${name}.`);
+      if (offerOf(s, p, q)) no('open', `${name} has not answered your offer yet.`);
+      if (offerOf(s, q, p)) no('theirs', `${name} has offered you a truce. Answer that one.`);
+      setTruces(g, { offers: (s.truces || NO_TRUCES).offers.concat({ from: p, to: q }) });
+      tellTruce(g, 'offer', p, q);
+    },
+    truceAccept(g, a) {
+      const { p, q } = answered(g, a), left = g.D.rules.truceRounds;
+      setTruces(g, { pacts: g.s.truces.pacts.concat({ a: q, b: p, left }) });
+      tellTruce(g, 'accept', p, q, { left });
+    },
+    truceRefuse(g, a) {
+      const { p, q } = answered(g, a);
+      tellTruce(g, 'refuse', p, q);
+    },
+    truceBreak(g, a) {
+      const { s, D } = g, { p, q, no } = rival(g, a), pact = pactOf(s, p, q), paid = {};
+      if (!pact) no('none', `You have no truce with ${s.players[q].name}.`);
+      if (s.phase === 'fortify') no('late', 'Your attacks are over this turn. You can break the truce on your next turn.');
+      for (const k of D.resources) { const n = Math.min(D.rules.trucePrice, s.players[p].res[k] || 0); if (n > 0) paid[k] = n; }
+      g.pay(p, paid, -1); g.pay(q, paid, 1);
+      setTruces(g, { pacts: s.truces.pacts.filter((x) => x !== pact), broke: Object.assign({}, s.truces.broke, { [p]: s.turn }) });
+      tellTruce(g, 'broken', p, q, { paid });
     },
     // buy (build and move) -> war (attack as often as you like) -> fortify (move once more) -> next player
     next(g) {
@@ -932,10 +1028,11 @@
   }
   // The same position with a different future: without this a searching bot would see the real dice in advance.
   const reseed = (state, seed) => Object.assign({}, state, { rng: hash(seed) });
-  // What one player may know: other players' hidden troops removed, and the dice reseeded.
+  // What one player may know: other players' hidden troops and offers of a truce removed, and the dice reseeded.
   function view(state, player) {
     const T = prep(state.data).T, s = reseed(state, 'view' + state.rng);
     s.seed = null;
+    if (s.truces) s.truces = Object.assign({}, s.truces, { offers: s.truces.offers.filter((o) => o.from === player || o.to === player) });   // offers are between two players
     if (T.units.some((u) => u.hidden)) {
       s.territories = Object.assign({}, s.territories);
       for (const id in s.territories) {
