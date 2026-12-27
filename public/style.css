@@ -315,6 +315,18 @@
 .truce+.quiet,.quiet+.quiet{margin-top:8px}.cards+.truce,.detail+.truce{margin-top:12px}
 .sheet.rival .foot{justify-content:flex-end}.sheet.rival .foot .btn{flex:1}.war .sheet.rival .ghost{background:#fff}
 
+/* ---- while you waited ---- */
+.recap{background:var(--film);border:2px solid var(--ink);border-radius:4px;overflow:hidden}
+.recap header{display:flex;align-items:center;justify-content:space-between;background:var(--ink);color:#fff;padding-left:12px;height:34px}.recap header h3{font-size:15px}
+.war .recap .x{display:grid;place-items:center;flex:none;width:46px;position:relative}.recap header .x{height:34px;min-height:0!important}.recap header .x::after{content:"";position:absolute;inset:0 0 -6px -10px}
+.war .rl{display:flex;align-items:center;gap:9px;width:100%;min-height:40px;padding:5px 10px;text-align:left;font-size:14px;line-height:1.25}.rl+.rl{border-top:1px solid var(--line)}
+.war .rl.bad{background:var(--bad);color:#fff;font-size:15px}.rl.bad+.rl{border-top-color:transparent}.rl.bad+.rl.bad{border-top-color:#C98A7C}
+.cs{display:flex;flex:none;gap:2px}.cs i{display:grid;place-items:center;width:22px;height:22px;background:var(--pc);color:var(--pi);border-radius:2px}.rl.bad .cs i{outline:1.5px solid #fff}
+.rt{flex:1;min-width:0;overflow-wrap:anywhere}.rt small{display:block;font-size:13px;line-height:1.2;color:var(--soft)}.rl.bad .rt small{color:#fff}
+.recap.one{display:flex;align-items:stretch}.recap.one .rl{flex:1;min-width:0}.war .rw{flex:none;padding:0 12px;font-weight:800;text-decoration:underline;text-underline-offset:3px;border-left:1px solid var(--line)}.recap.one .x{border-left:1px solid var(--line)}
+/* it makes room for a sheet, and for an arrow on its way */
+.war:has(.sheet.on) .recap,.war:has(.aim.on) .recap{visibility:hidden}
+
 /* ---- online ---- */
 .who .clk{margin-left:8px;font-weight:800;font-variant-numeric:tabular-nums}.who .clk.low{background:#fff;color:var(--bad);padding:0 5px;border-radius:2px}
 .war .botbar .end:disabled{opacity:.75}

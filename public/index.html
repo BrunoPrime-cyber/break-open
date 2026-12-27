@@ -46,6 +46,20 @@ html,body{margin:0;height:100%;background:#3F616B;overflow:hidden;overscroll-beh
 .people{list-style:none;padding:0;margin:0;display:grid;gap:6px}.people li{display:flex;align-items:center;gap:10px;background:#F1F4EF;padding:8px 10px;min-height:44px}.people i{width:18px;height:18px;flex:none}.people span{margin-left:auto;color:var(--soft);font-size:14px}.people li.empty{color:var(--soft);background:none;border:2px dashed var(--line)}
 .card .msg{color:var(--bad);font-weight:800}.card .msg:empty{display:none}
 .card .go:disabled{opacity:.5}
+/* the end of a match */
+.card:has(.won){max-height:calc(100% - 78px);gap:12px;border-top:0;padding-top:0}
+.stick~.two{position:relative;z-index:1}
+.won{display:flex;align-items:center;gap:12px;margin:0 -16px;padding:12px 16px;background:var(--pc);color:var(--pi)}.won .em{flex:none}.won p{font-size:15px;line-height:1.3;margin-top:3px}
+.turning{display:flex;gap:9px;font-size:15px;line-height:1.35}.turning .ic{margin-top:-1px}
+.chart figcaption{font-weight:800;font-size:15px;margin-bottom:4px}.chart svg{display:block;width:100%;height:auto;max-height:210px;background:#F1F4EF}
+.chart text{font:500 12px 'Fira Table','Fira Sans',system-ui,sans-serif;fill:var(--soft)}.chart .yt{text-anchor:end}.chart .xt{text-anchor:middle}.chart .xt.last{text-anchor:end}.chart .tn{font-weight:800;font-size:14px;fill:var(--ink)}
+.chart .gl{stroke:var(--film2);stroke-width:1}.chart .gl.base{stroke:var(--line)}.chart .tp{stroke:var(--ink);stroke-width:1.5;stroke-dasharray:2 4;stroke-linecap:round}
+.chart path{fill:none;stroke-linejoin:round;stroke-linecap:round}.chart .lc{stroke:var(--ink);opacity:.55}.chart .tag{fill:var(--pc)}.chart .te{color:var(--pi)}.chart .te path{fill:currentColor}
+.card .tale thead th{font-size:13px;line-height:1.15;vertical-align:bottom;color:var(--soft);font-weight:500;padding:0 0 5px 8px}.card .tale th:first-child{padding-left:0;width:100%}
+.card .tale td{padding:7px 0 2px 8px;border:0;font-size:17px;font-variant-numeric:tabular-nums;font-weight:800}.card .tale td:first-child{padding-left:0}.card .tale tbody{border-bottom:1px solid var(--line)}.card .tale tr+tr td{padding:0 0 7px}
+.pn{display:flex;align-items:center;gap:8px;font-size:16px}.pn b{overflow-wrap:anywhere}.pn i{display:grid;place-items:center;width:20px;height:20px;flex:none;background:var(--pc);color:var(--pi);border-radius:2px}
+.bt1{display:flex;align-items:center;gap:6px;padding-left:28px;font-size:14px;font-weight:500;color:var(--soft)}.bt1 b{color:var(--ink)}.bt1 .ic{color:var(--ink)}
+.card .go small{display:block;font-size:13px;font-weight:500;line-height:1.2}
 /* a phone on its side leaves no room for the map; the width keeps an open keyboard from counting as that */
 @media (min-width:560px) and (max-height:480px) and (pointer:coarse){body::after{content:"Turn your phone upright to play";position:fixed;inset:0;z-index:90;display:grid;place-items:center;background:#1F55A5;color:#fff;font:800 22px/1.3 'Fira Table',system-ui,sans-serif;text-align:center;padding:20px}}
 </style>
@@ -99,15 +113,15 @@ function card() {
   $('card').scrollTop = 0;
 }
 function home() { run++; me = 0; view = 'setup'; paint(MAPS[pick.map].data); card(); $('start').hidden = false; Sound.bed(false); }
+/* the end of a match: shown again after a reload, until it has been left */
+let cheered = 0;
 function result(s) {
-  const pts = Engine.points(s), rows = s.players.map((p, i) => ({ p, i, pts: pts[i], caps: DATA_MAP().territories.filter(t => t.capital && s.territories[t.id].owner === i).length, land: Object.values(s.territories).filter(t => t.owner === i).length })).sort((a, b) => (b.i === s.winner) - (a.i === s.winner) || b.pts - a.pts);
-  const won = s.winner === 0, w = s.players[s.winner].name, how = { capitals: 'took every capital', last: won ? 'are the last one standing' : 'is the last one standing', points: 'had the most points at the last round' }[s.reason] || '';
-  paint(DATA_MAP());
-  $('card')._html = null; $('card').innerHTML = `<h2>${won ? 'You won the war' : w + ' won the war'}</h2><p>${won ? 'You' : w} ${how}, in round ${s.turn}.</p>
-    <table><tr><th></th><th>Capitals</th><th>Land</th><th>Points</th></tr>${rows.map(r => `<tr><td><i class="dot" style="background:${r.p.color}"></i>${r.i === 0 ? '<b>You</b>' : r.p.name}</td><td>${r.caps}</td><td>${r.land}</td><td>${r.pts}</td></tr>`).join('')}</table>
-    <button class="go" data-go="home">New match</button><button class="alt" data-go="look">See the final map</button>`;
-  $('start').hidden = false; Feel.play({ type: won ? 'win' : 'loss', player: won ? 0 : s.winner }, null, { still: true });
+  const won = s.winner === 0, top = $('card').scrollTop; paint(DATA_MAP());
+  $('card')._html = null; $('card').innerHTML = `${WarUI.ending(Engine, s, { map: DATA_MAP(), me: 0 })}
+    <button class="go stick" data-go="replay">Play again<small>Same map, same rivals</small></button><div class="two"><button class="alt" data-go="look">See the final map</button><button class="alt" data-go="leave">Back</button></div>`;
+  $('card').scrollTop = $('start').hidden ? 0 : top; $('start').hidden = false; if (cheered !== run) { cheered = run; Feel.play({ type: won ? 'win' : 'loss', player: won ? 0 : s.winner }, null, { still: true }); }
 }
+const again = () => { Object.assign(pick, { map: match.map, rivals: match.state.players.length - 1, level: match.level }); fresh(); };
 /* the match map: only the players' home capitals are capitals, each in its founder's colour */
 let mapKey = '', mapNow = null;
 const DATA_MAP = () => { const k = match.map + match.homes.join(); if (k !== mapKey) { mapKey = k; const m = MAPS[match.map].data; mapNow = Object.assign({}, m, { territories: m.territories.map(t => { const p = match.homes.indexOf(t.id); return Object.assign({}, t, { capital: p >= 0 }, p >= 0 ? { founder: p, flag: WarUI.PALETTE[p] } : {}); }) }); } return mapNow; };
@@ -132,11 +146,12 @@ function begin(m) {
   match = m; const old = $('game'), box = document.createElement('div'); box.id = 'game'; old.replaceWith(box); $('start').hidden = true; const map = DATA_MAP(), s = m.state;
   Feel.setup({ troops: DATA.troops, map, me: 0, color: o => o == null ? null : s.players[o].color });
   window.ui = WarUI.connect(box, Engine, s, { map, troops: DATA.troops, rules: s.data.rules, me: 0, extra,
+    putAway: { was: t => m.recap === t, now: t => { m.recap = t; if (live()) store.set(KEY, match); } },
     tips, bot: q => Bots.next(q, { level: m.level, style: STYLES[(q.player + m.salt) % 4], seed: m.salt }),
     onState: q => { if (!live()) return; match.state = q; store.set(KEY, match); }, onEvents: ev => { if (live()) hear(ev); },
     onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el),
     onBattle: f => { if (f.winner === 'atk') Sound.play(DATA_MAP().territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); },
-    onOver: q => { if (!live()) return; match.state = q; store.set(KEY, match); setTimeout(() => { if (live()) result(q); }, 500); } });
+    onOver: q => { if (!live()) return; match.state = q; store.set(KEY, match); setTimeout(() => { if (live() && !(window.Online && Online.on)) result(q); }, 500); } });
   Sound.bed(true);
   if (s.player !== 0 && s.phase !== 'over') window.ui.cb.endTurn();      // left during a rival's turn: let them finish it
 }
@@ -152,6 +167,7 @@ document.addEventListener('click', e => {
   const go = b.dataset.go;
   if (window.Online && Online.click(go, b)) return;
   if (go === 'new') { if (pick.seen) fresh(); else { first = true; view = 'how'; card(); } } else if (go === 'start') { first = false; view = 'setup'; pick.seen = 1; store.set(PREF, pick); fresh(); } else if (go === 'resume') begin(match); else if (go === 'how') { view = 'how'; card(); } else if (go === 'back') { view = 'setup'; card(); }
+  else if (go === 'replay') again(); else if (go === 'leave') { match.left = 1; store.set(KEY, match); home(); }
   else if (go === 'home') home(); else if (go === 'look') $('start').hidden = true;
   else if (go === 'sound') { Sound.setMuted(!Sound.muted); b.textContent = Sound.muted ? 'Turn sound on' : 'Turn sound off'; if (!Sound.muted) Sound.bed(true); }
 });
@@ -161,7 +177,7 @@ window.App = { $, store, pick, seg, paint, MAPS, R, hear, extra, home, tips,
   box() { run++; const box = document.createElement('div'); box.id = 'game'; $('game').replaceWith(box); return box; },
   matchMap(name, homes, colors) { const m = MAPS[name].data; return Object.assign({}, m, { territories: m.territories.map(t => { const p = homes.indexOf(t.id); return Object.assign({}, t, { capital: p >= 0 }, p >= 0 ? { founder: p, flag: colors[p] } : {}); }) }); } };
 /* a saved match survives closing the page, and a new version of the page */
-const boot = d => { const m = d && d.match || store.get(KEY); try { if (m && m.state && m.homes && MAPS[m.map]) { Engine.legal(m.state); match = m; } } catch (e) { store.del(KEY); match = null; } home(); if (d && d.playing && match && match.state.phase !== 'over') begin(match); };
+const boot = d => { const m = d && d.match || store.get(KEY); try { if (m && m.state && m.homes && MAPS[m.map]) { Engine.legal(m.state); match = m; } } catch (e) { store.del(KEY); match = null; } home(); if (d && d.playing && match && match.state.phase !== 'over') begin(match); else if (match && match.state.phase === 'over' && match.state.story && !match.left && !/[?&]r=/.test(location.search)) { begin(match); cheered = run; result(match.state); } };
 const hot = window.claude && window.claude.hot;
 if (hot && hot.snapshot) hot.snapshot(() => ({ match, playing: $('start').hidden }));
 if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data);
