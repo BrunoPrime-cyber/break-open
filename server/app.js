@@ -75,8 +75,9 @@ function createApp(opts = {}) {
   const set = Object.assign({
     quickMs: 60, fightMs: 1100, // pause after a bot's quiet step, and after a fight so that people can follow it
     minTurn: 30, maxTurn: 900, // seconds the host may choose
-    maxRooms: 200, roomsPerAddress: 20, wrongCodes: 30, perSeat: 240, // messages in 10 seconds
+    maxRooms: 200, roomsPerAddress: 20, wrongCodes: 30, perSeat: 240, linesPerSeat: 20, // messages and new lines in 10 seconds
     maxStreams: 600, watchMs: 5e3,
+    emptyMs: 60e3, // nobody connected: may go when the server is full
     idleMs: 2 * 3600e3, // nobody connected
     staleMs: 6 * 3600e3, // connected, but nobody did anything
     hostAwayMs: 60e3, lostMs: 10e3, silentMs: 90e3, pingMs: 15e3, sweepMs: 5e3,
@@ -107,6 +108,14 @@ function createApp(opts = {}) {
     room.clock = new turns.Clock((k) => guard(room, () => timeUp(room, k)));
     rooms.set(code, room);
     return room;
+  }
+
+  // A full server lets go of the room that has been empty the longest. Nothing is lost: the phones hold the save and bring it back.
+  function makePlace() {
+    if (rooms.size < set.maxRooms) return;
+    const empty = [...rooms.values()].filter((r) => !connected(r) && Date.now() - r.emptySince > set.emptyMs).sort((a, b) => a.emptySince - b.emptySince)[0];
+    if (!empty) throw new Refused('busy', 409);
+    closeRoom(empty, 'gone');
   }
 
   function newCode() {
@@ -259,7 +268,7 @@ function createApp(opts = {}) {
       room.clock.stop();
       for (const s of room.seats) if (!b.seats.some((x) => x.id === s.id)) endStream(s, 'removed');
     } else {
-      if (rooms.size >= set.maxRooms) throw new Refused('busy', 409);
+      makePlace();
       room = newRoom(b.code);
       room.restoredAt = Date.now();
       room.heard.add(hash);
@@ -575,7 +584,7 @@ function createApp(opts = {}) {
 
   function onCreate(b, hash) {
     for (const r of rooms.values()) if (seatOf(r, hash)) return { code: r.code }; // the answer got lost and the phone asks again
-    if (rooms.size >= set.maxRooms) throw new Refused('busy', 409);
+    makePlace();
     const room = newRoom(newCode());
     try {
       if (b.settings !== undefined) changeSettings(room, b.settings);
@@ -676,6 +685,7 @@ function createApp(opts = {}) {
   function limit(name, max, ms) {
     const now = Date.now();
     let c = counters.get(name);
+    if (!c && counters.size > 20000) throw new Refused('tooFast', 429);
     if (!c || now > c.until) counters.set(name, (c = { n: 0, until: now + ms }));
     if (++c.n > max) throw new Refused('tooFast', 429);
   }
@@ -735,8 +745,9 @@ function createApp(opts = {}) {
     };
     if (route === 'stream' && req.method === 'GET') {
       const hash = hashOf(req);
-      const room = find(url.searchParams.get('code'));
-      return openStream(res, room, getSeat(room, hash), url, hash);
+      const room = find(url.searchParams.get('code')), seat = getSeat(room, hash);
+      limit(`line ${room.code}${seat.id}`, set.linesPerSeat, 10e3); // every new line is told to everyone in the room
+      return openStream(res, room, seat, url, hash);
     }
     if (req.method !== 'POST') throw new Refused('badMessage', 404);
     const hash = hashOf(req);
@@ -799,7 +810,8 @@ function createApp(opts = {}) {
       reply(res, r.status, { error: r.message, code: r.code, params: r.params });
     }
   }
-  const server = http.createServer({ headersTimeout: 10e3, requestTimeout: 15e3 }, (req, res) => handle(req, res));
+  const server = http.createServer({ headersTimeout: 10e3, requestTimeout: 15e3, keepAliveTimeout: 120e3 }, // longer than the host's front door keeps a line, or it meets closed ones and answers 502
+    (req, res) => handle(req, res));
   server.maxConnections = set.maxStreams;
 
   return {

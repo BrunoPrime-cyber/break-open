@@ -130,7 +130,7 @@
         last = m;
         tries = 0;
         status('online');
-        if (opt.onView) opt.onView(m);
+        try { if (opt.onView) opt.onView(m); } catch (e) { console.error(e); } // a fault on the screen must not cut the line, or it would be cut again and again
       } else if (m.t === 'bye') {
         if (m.reason === 'restarting') return;
         run++;
