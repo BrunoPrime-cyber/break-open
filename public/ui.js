@@ -1,4 +1,4 @@
-/* ui.js - the war table: map, sheets, battle replay. Needs icons.js and style.css. No framework, no network.
+/* ui.js - the war table: map, sheets, battle replay. Needs icons.js, feel.js (what moves in a battle) and style.css. No framework, no network.
 
    Every part is a function that takes data and callbacks and knows nothing about the engine:
      WarUI.mount(root, {map, troops, rules, me, cb})  -> ui
@@ -501,7 +501,7 @@
     const trait = t => { const q = book.unit(t.unit).special || {}; return far ? '' : q.key === 'armour' ? `<span class="arm">${Icons.svg('shield', { size: 15, title: 'Armour stops a hit' }).repeat(q.value || 1)}</span>` : q.key === 'shield' ? '<span class="bags"></span>' : ''; };
     const tile = t => `<div class="bt" data-u="${esc(t.id)}">${trait(t)}<span class="art">${Icons.svg(t.unit, { size: 50 })}</span><span class="nm">${esc(u(t.unit))}</span>${pips(t.hp, book.unit(t.unit).hp)}${chevron(book, t, 14)}<span class="roll"></span></div>`;
     const side = (arr, s, p) => { const q = arr.slice().sort((a, b) => line2(a) - line2(b)), n = q.length < 4 ? q.length : Math.ceil(q.length / 2), rows = [q.slice(0, n), q.slice(n)].filter(r => r.length); if (s === 'def') rows.reverse();
-      return `<section class="side ${s} r${rows.length}" style="${book.vars(p)}"><h3>${p == null ? '' : Icons.emblemSvg(p, 14)}${esc(label(s, p))}</h3>${rows.map(r => `<div class="row n${r.length}">${r.map(tile).join('')}</div>`).join('')}</section>`; };
+      return `<section class="side ${s} r${rows.length}${p == null ? ' none' : ''}" style="${book.vars(p)}"><h3>${p == null ? '' : Icons.emblemSvg(p, 14)}${esc(label(s, p))}</h3>${rows.map(r => `<div class="row n${r.length}">${r.map(tile).join('')}</div>`).join('')}</section>`; };
     /* the ground they fight on, in the same strokes as the map */
     const G = { mountain: ['M4 58 30 14 56 58M44 66 66 30 88 66', 'M30 14 56 58H36zM66 30 88 66H71z'], city: ['', 'M8 10h26v20H8zM42 10h12v12H42zM42 28h36v14H42zM10 42h16v28H10zM34 52h22v18H34zM64 52h16v24H64z'], open: ['M8 20h40M20 28h34M52 58h34M40 66h30', ''] }[info.terrain] || ['', ''];
     const box = el('battle ' + info.terrain + (place && place.capital ? ' forcap' : ''), `<svg class="field" aria-hidden="true"><defs><pattern id="gr" width="92" height="80" patternUnits="userSpaceOnUse"><path class="r-fill" d="${G[1]}"/><path class="r-line" d="${G[0]}" stroke-width="2.5"/></pattern></defs><rect width="100%" height="100%" fill="url(#gr)"/></svg>
@@ -529,7 +529,7 @@
       share(); $('.rd').textContent = far ? 'The guns take aim' : 'Both sides take position'; lnA.textContent = 'White die: a miss. Dark die: a hit.'; stage.enter(A.map(t => t.id)); await hold(900);
       for (let i = 0; i < info.rounds.length; i++) { const r = info.rounds[i], q = turns(r), ms = Math.min(980, 1960 / Math.max(1, q.length)) * (i < 3 ? 1 : .75);     // a long battle speeds up
         if (!skip) { $('.rd').textContent = far ? 'Fire!' : `Clash ${i + 1}`; if (!i) says('atk', ''); }
-        for (let j = 0; j < q.length; j++) { const v = q[j]; if (!skip) { clear(); roll(v.hits); await hold(ms * .2); } if (!skip) { let told = false; const t = await stage.volley(v.hits, ms / 1000, h => { apply(h); if (!told) { told = true; says(v.side, line(v.hits)); } share(); }); await hold(ms * .8 - t); }
+        for (let j = 0; j < q.length; j++) { const v = q[j]; if (!skip) { clear(); roll(v.hits); await hold(ms * .2); } if (!skip) { let told = false; const t = await stage.volley(v.hits, ms / 1000, h => { apply(h); if (!told) { told = true; says(v.side, line(v.hits)); } share(); }); if (!told && !skip) says(v.side, line(v.hits)); await hold(ms * .8 - t); }
           v.hits.forEach(apply); if (!q[j + 1] || q[j + 1].first !== v.first) { const gone = fall(); if (!skip) stage.fall(gone); } }
         (r.heals || []).forEach(h => { const t = T[h.troop]; if (t) { t.hp = h.hp; setHp(t); } }); share(); if (!skip) await hold(30); }
       finish();
@@ -720,7 +720,7 @@
           if (S.phase === 'buy' && a.type !== 'move') { step({ type: 'next' }); }
           const ev = step(a), b = fights(ev);
           const c = ev.find(e => e.type === 'capture'); if (!b.length) { before = p; if (c) await ui.moment(c, S); refresh(); if (c) ui.sweep(c); return ui.toast(`${count(a.units.length, 'troop')} moved to ${names(a.to)}`, { label: 'Undo', run: undo }); }
-          before = null; for (const f of b) { f.onRound = opts.onRound; await ui.battle(f); if (opts.onBattle) opts.onBattle(f); } if (c) await ui.moment(c, S); refresh(); if (c) ui.sweep(c); if (over(S)) { if (opts.onOver) opts.onOver(S); return; }
+          before = null; for (const f of b) { await ui.battle(f); if (opts.onBattle) opts.onBattle(f); } if (c) await ui.moment(c, S); refresh(); if (c) ui.sweep(c); if (over(S)) { if (opts.onOver) opts.onOver(S); return; }
           if (a.type === 'attack' && READ.land(S, a.to).owner === me && ui.again(a.to)) ui.toast('This army can attack again');
         } catch (e) { S = p; refresh(); ui.toast(e.message); }
       },
@@ -766,7 +766,7 @@
     async function play(m) {
       const before = S, hurry = queue.length > 4 || document.hidden, b = fights(m.events || []); msg = m; S = m.game.state; if (opts.onEvents) opts.onEvents(m.events || []);
       for (const f of b) {
-        if (f.atkOwner === me && !m.game.botFinishing) { f.onRound = opts.onRound; await ui.battle(f); if (opts.onBattle) opts.onBattle(f); }
+        if (f.atkOwner === me && !m.game.botFinishing) { await ui.battle(f); if (opts.onBattle) opts.onBattle(f); }
         else if (!hurry) { ui.focusOn(f.from, f.to); await ui.showOrder(f.from, f.to, f.atkOwner, 420); }
       }
       const took = (m.events || []).filter(e => e.type === 'capture'); for (const c of took) { const w = ui.moment(c, S); if (!document.hidden) await w; }

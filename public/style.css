@@ -230,6 +230,8 @@
 .arm{position:absolute;left:5px;bottom:5px;display:flex;gap:2px}
 /* few troops: there is room to draw them larger */
 .r1 .bt{height:128px;gap:4px}.bt .art .ic{width:50px;height:50px}.r1 .bt .art .ic{width:66px;height:66px}
+/* troops without an owner must not sink into the ground */
+.none .bt{--pc:#6B7469;--pi:#fff;--pd:#434B45}
 /* sandbags along the edge that faces the enemy */
 .bags{position:absolute;left:3px;right:3px;top:-5px;height:9px;border-radius:4px;background:repeating-linear-gradient(90deg,#E9E2C6 0 17px,var(--ink) 17px 19px);border:2px solid var(--ink)}.side.def .bags{top:auto;bottom:-9px}
 .bt .nm{font-size:13px;line-height:1.05;text-align:center}
