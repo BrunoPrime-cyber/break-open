@@ -156,7 +156,7 @@ function begin(m) {
   if (s.player !== 0 && s.phase !== 'over') window.ui.cb.endTurn();      // left during a rival's turn: let them finish it
 }
 function fresh() {
-  const n = +pick.rivals + 1, seed = Math.floor(Math.random() * 1e9), rules = Object.assign({}, R, { capitalsToWin: n }), sets = DATA.starts[pick.map][n], homes = sets[seed % sets.length], m = MAPS[pick.map].data;
+  const n = +pick.rivals + 1, seed = Math.floor(Math.random() * 1e9), sets = DATA.starts[pick.map][n], homes = sets[seed % sets.length], rules = Object.assign({}, R, { capitalsToWin: n, homeBoost: DATA.boosts[pick.map][n][seed % sets.length] }), m = MAPS[pick.map].data;
   const state = Engine.newGame({ map: Object.assign({}, m, { territories: m.territories.map(t => Object.assign({}, t, { capital: homes.includes(t.id) })) }), troops: DATA.troops, rules, seed, players: NAMES.slice(0, n).map((name, i) => ({ name, color: WarUI.PALETTE[i], bot: i > 0 })) });
   const seats = []; homes.forEach(id => { seats[state.territories[id].owner] = id; });
   begin({ map: pick.map, homes: seats, level: pick.level, salt: seed % 1000, state });

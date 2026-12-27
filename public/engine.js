@@ -15,7 +15,7 @@
     truceRounds: 0, trucePrice: 2,        // truces: how long they last (0 = there are none) and how much of each resource breaking one costs
   };
   const KNOWN = {                         // every field of rules.json the engine reads; check() warns about any other
-    rules: [...Object.keys(RULES), 'start', 'startTroops', 'baseIncome', 'capitalIncome', 'turnLimitByPlayers', 'startSets', 'bank', 'points', 'setup', 'notes', 'healIn', 'homeBoost'],
+    rules: [...Object.keys(RULES), 'start', 'startTroops', 'baseIncome', 'capitalIncome', 'turnLimitByPlayers', 'startSets', 'bank', 'points', 'setup', 'notes', 'healIn', 'homeBoost', 'seatBoost'],
     setup: ['territoriesEach', 'landTroops', 'neutralTroops', 'neutralCapitalTroops'], bank: ['give', 'get'], points: ['territory', 'capital', 'continent'],
   };
   const fail = (msg) => { throw new Error(msg); };
@@ -719,7 +719,9 @@
       if (!holdings(g.s, D, p).lands.length) g.s.players[p] = Object.assign({}, pl, { alive: false });
       if (enoughCapitals(g, p)) fail(`${pl.name} would start with enough capitals to win.`);
     });
-    for (const id in D.rules.homeBoost || {}) if (has(D.at, id) && D.ts[D.at[id]].capital && g.terr(id).owner != null) g.pay(g.terr(id).owner, D.rules.homeBoost[id], 1);   // harder homes start richer
+    const gift = (x) => (typeof x === 'number' ? Object.fromEntries(D.resources.map((k) => [k, x])) : x);   // a plain number: that much of every resource
+    for (const id in D.rules.homeBoost || {}) if (has(D.at, id) && D.ts[D.at[id]].capital && g.terr(id).owner != null) g.pay(g.terr(id).owner, gift(D.rules.homeBoost[id]), 1);   // harder homes start richer
+    ((D.rules.seatBoost || {})[players.length] || []).forEach((x, p) => g.pay(p, gift(x), 1));      // and so do players who start later
     while (!g.s.players[g.s.player].alive) g.s.player++;
     startTurn(g);
     g.s.opening = g.events;

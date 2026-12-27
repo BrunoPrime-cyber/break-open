@@ -311,11 +311,11 @@ function createApp(opts = {}) {
 
   const players = (seats) => seats.filter((s) => s.player >= 0).sort((a, b) => a.player - b.player).map((s) => ({ name: s.name, color: s.color, bot: s.hash === null }));
   // Only the players' homes are capitals. `homes` is a list of lands; the engine deals them to the players.
-  function freshState(seats, mapName, homes) {
+  function freshState(seats, mapName, homes, homeBoost) {
     const m = data[mapName];
     return engine.newGame({
       map: { ...m, territories: m.territories.map((t) => ({ ...t, capital: homes.includes(t.id) })) }, troops: data.troops,
-      rules: { ...data.rules, capitalsToWin: homes.length }, players: players(seats), seed: crypto.randomInt(1, 2 ** 31),
+      rules: { ...data.rules, capitalsToWin: homes.length, homeBoost }, players: players(seats), seed: crypto.randomInt(1, 2 ** 31),
     });
   }
 
@@ -333,8 +333,8 @@ function createApp(opts = {}) {
     room.seats.forEach((s, i) => { s.player = order[i]; s.done.clear(); s.away = isHuman(s) && !s.stream && Date.now() - s.goneAt > set.hostAwayMs; }); // whose phone has been gone for a while: a bot plays until it is back, nobody waits for it
     try {
       const sets = data.starts[room.settings.map][room.seats.length];
-      const homes = sets[crypto.randomInt(sets.length)];
-      room.state = freshState(room.seats, room.settings.map, homes);
+      const pick = crypto.randomInt(sets.length), homes = sets[pick];
+      room.state = freshState(room.seats, room.settings.map, homes, data.boosts[room.settings.map][homes.length][pick]);
       room.homes = room.seats.map((_, p) => homes.find((h) => room.state.territories[h].owner === p));
     } catch (e) {
       room.seats = people;
