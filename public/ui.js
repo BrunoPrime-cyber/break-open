@@ -353,6 +353,8 @@
   function idle(book, id) {
     const L = book.land(id), T = L.troops, ph = book.state.phase; if (L.owner !== book.me || !book.mine() || !T.length || Object.keys(book.targets(id)).length) return '';
     if (T.length === 1) return 'One troop must always stay on each land.' + (ph === 'buy' ? ' Buy or move more here to go on from it.' : ' This one cannot leave.');
+    const next = book.map.territories.filter(t => nextTo(book, id, t.id) && book.land(t.id).owner !== book.me);
+    if (ph !== 'fortify' && next.length && next.every(t => pactWith(book, book.land(t.id).owner))) return 'Every land next to this one is under a truce with you.';
     if (T.every(q => q.acted)) return ph === 'war' ? 'These troops are done for this turn.' : ph === 'buy' ? 'These troops have moved, and no enemy is next to them.' : 'These troops have moved. Each moves once.';
     if (ph === 'fortify') return 'No other land of yours is in reach with room.';
     const by = book.map.territories.filter(t => nextTo(book, id, t.id) && book.land(t.id).owner !== book.me).map(t => book.land(t.id).owner), held = by.find(q => pactWith(book, q));
@@ -446,17 +448,20 @@
   const truceSay = (book, i) => { const x = pactWith(book, i); return x ? `, truce, ${rounds(x.left)} left` : ''; };
   const truceMark = (book, i) => { const x = pactWith(book, i), t = x ? x.left : offered(book, i, book.me) ? '!' : offered(book, book.me, i) ? '?' : ''; return t === '' ? '' : `<i class="tr">${Icons.svg('truce', { size: 13 })}${t}</i>`; };
   const truceLine = (book, q) => `<div class="truce">${Icons.svg('truce', { size: 26 })}<p><b>Truce with ${esc(book.name(q))}: ${rounds(pactWith(book, q).left)} left</b><br>You cannot attack or bombard each other.</p></div>`;
-  /* what breaking a truce costs right now */
-  const trucePrice = book => { const R = READ.res(book.state, book.me), o = {}; RES.forEach(r => { const n = Math.min(book.rules.trucePrice || 0, R[r] || 0); if (n) o[r] = n; }); return o; };
+  /* breaking a truce costs this much, and it must all be in hand */
+  const trucePrice = book => Object.fromEntries(RES.map(r => [r, book.rules.trucePrice || 0]));
+  const truceLack = book => { const R = READ.res(book.state, book.me), o = {}; RES.forEach(r => { const n = (book.rules.trucePrice || 0) - (R[r] || 0); if (n > 0) o[r] = n; }); return o; };
 
   /* one rival: what they hold, and the truce between you */
   function rivalSheet(book, ui) {
-    const q = ui.id, n = esc(book.name(q)), can = truceCan(book), x = pactWith(book, q), T = book.map.territories.filter(t => book.land(t.id).owner === q), caps = T.filter(t => t.capital).length, price = trucePrice(book);
+    const q = ui.id, n = esc(book.name(q)), can = truceCan(book), x = pactWith(book, q), T = book.map.territories.filter(t => book.land(t.id).owner === q), caps = T.filter(t => t.capital).length, lack = words(truceLack(book));
     const other = trucesOf(book).pacts.filter(p => p !== x && (p.a === q || p.b === q)).map(p => `${esc(book.name(p.a === q ? p.b : p.a))} (${rounds(p.left)} left)`), alive = READ.players(book.state).filter(p => p.alive !== false).length;
     const say = (title, text) => `<div class="truce">${Icons.svg('truce', { size: 26 })}<p><b>${title}</b><br>${text}</p></div>`, btn = (act, label, cls) => `<button class="btn ${cls || ''}" data-do="${act}" data-id="${q}">${label}</button>`;
     let body, foot = '';
-    if (x && ui.sure && can.end.includes(q)) { body = say(`Break the truce with ${n}?`, `${Object.keys(price).length ? `You pay them ${resLine(price, '', 16)}` : 'You have nothing to pay them with'}. Everyone is told. Then you may attack them at once.`); foot = btn('trucekeep', 'Keep it', 'ghost') + btn('trucebreak', 'Break the truce'); }
-    else if (x) { body = truceLine(book, q); if (can.end.includes(q)) foot = btn('trucesure', 'Break the truce…', 'ghost'); else body += `<p class="quiet">${book.mine() ? 'Your attacks are over this turn, so it can be broken on your next turn.' : 'It can be broken on your own turn.'}</p>`; }
+    if (x && ui.sure && can.end.includes(q)) { body = say(`Break the truce with ${n}?`, `You pay them ${resLine(trucePrice(book), '', 16)}. Everyone is told. Then you may attack them at once.`); foot = btn('trucekeep', 'Keep it', 'ghost') + btn('trucebreak', 'Break the truce'); }
+    else if (x) { body = truceLine(book, q); if (can.end.includes(q)) foot = btn('trucesure', 'Break the truce…', 'ghost');
+      else if (book.mine() && book.state.phase !== 'fortify' && lack) { body += `<p class="quiet">Breaking it costs ${book.rules.trucePrice} of each resource. <b class="bad">You are missing ${lack}.</b></p>`; foot = '<button class="btn" disabled>Break the truce</button>'; }
+      else body += `<p class="quiet">${book.mine() ? 'Your attacks are over this turn, so it can be broken on your next turn.' : 'It can be broken on your own turn.'}</p>`; }
     else if (offered(book, q, book.me)) { body = say(`${n} offers a truce`, `No attacks between you for ${rounds(book.rules.truceRounds)}.`); if (can.answer.includes(q)) foot = btn('truceno', 'Refuse', 'ghost') + btn('truceyes', 'Accept'); else body += '<p class="quiet">You can answer on your turn.</p>'; }
     else if (offered(book, book.me, q)) body = say('Your offer is open', `${n} answers on their next turn. If they do not, it lapses. If you attack them first, it is off.`);
     else { body = say(`Offer ${n} a truce?`, `If they accept, neither of you can attack or bombard the other for ${rounds(book.rules.truceRounds)}.`); if (can.offer.includes(q)) foot = btn('truceoffer', 'Offer a truce');
@@ -575,8 +580,9 @@
     /* ----- first match: the hint line turns into a tip for what to do now, with an arrow on the map or a ring on the button.
        It follows the player, never blocks anything, and is gone for good after round 2 or with one tap. o.tips = {on(), off()} ----- */
     const known = {}; let tip = null;
-    function tipNow() {
+    function tipNow() {      // an offer of a truce comes first: its card lies over the top of the map, where an arrow could start
       const s = book.state, ph = s.phase, round = READ.round(s); if (!o.tips || !o.tips.on() || book.over || !book.mine()) return null; if (round > 2) { o.tips.off(); return null; }
+      const asks = truceCan(book).answer[0]; if (asks != null) return { text: `${esc(book.name(asks))} offers a truce. Answer at the top, or just play on.` };
       const moves = book.legal.moves, size = id => book.land(id).troops.length, mine = id => book.land(id).owner === book.me, cap = book.map.territories.find(t => t.founder === book.me);
       const arrow = (m, text) => ({ text, from: m.from, to: m.to }), big = (a, b) => size(b.from) - size(a.from);
       if (ph === 'fortify') { const g = cap && mine(cap.id) && size(cap.id) < 3 && moves.filter(m => m.to === cap.id && size(m.from) > 2).sort(big)[0]; return g ? arrow(g, 'Guard your capital: drag troops to it. Then press End turn.') : { text: 'Last step: guard your land if you like. Then press End turn.', ring: 'end' }; }
