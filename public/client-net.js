@@ -1,7 +1,7 @@
 /* Online play for the page. No dependencies. In a browser: window.Net.create({...}); in Node: require('./client-net.js').
 
   const net = Net.create({ onView(v) {}, onStatus(s) {} });
-  await net.resume()                      true when this phone still had a seat (call it when the page opens)
+  await net.resume(code)                  true when this phone still had a seat (call it when the page opens); with a code: only a seat in that room
   await net.newRoom(name, { seats, turnSecs, botLevel })   -> room code
   await net.join(code, name)
   await net.send(action)                  same actions as engine.js; rejects with an Error that has .code and .params for strings.json
@@ -24,8 +24,8 @@
     const slot = opt.slot || 'game.seat';
     const memory = {};
     const store = opt.storage || {
-      getItem(k) { try { return localStorage.getItem(k); } catch (e) { return memory[k] || null; } },
-      setItem(k, v) { memory[k] = v; try { localStorage.setItem(k, v); } catch (e) { /* private mode: the seat lives until the page closes */ } },
+      getItem(k) { if (k in memory) return memory[k]; try { return localStorage.getItem(k); } catch (e) { return null; } },
+      setItem(k, v) { try { localStorage.setItem(k, v); delete memory[k]; } catch (e) { memory[k] = v; } }, // private mode or a full phone: the seat lives until the page closes
       removeItem(k) { delete memory[k]; try { localStorage.removeItem(k); } catch (e) { /* same */ } },
     };
     let seat = null; // { code, token }
@@ -83,13 +83,31 @@
     }
 
     function forget() {
+      const now = stored(), other = now && seat && now.token !== seat.token; // another tab has joined another room since
       seat = null;
       last = null;
+      if (other) return;
       store.removeItem(slot);
       store.removeItem(`${slot}.save`);
     }
 
+    const stored = () => { try { const s = JSON.parse(store.getItem(slot)); return s && s.code && s.token ? s : null; } catch (e) { return null; } };
+    const quit = (s) => sure('room', { code: s.code, op: 'leave' }, s.token, 75000);
+
+    // Creates or joins a room, unless `leave` was tapped before the answer came.
+    let entry = 0;
+    async function enter(route, body) {
+      const mine = ++entry, token = secret(16);
+      let r;
+      try { r = await sure(route, body, token, 75000); } catch (e) { throw mine === entry ? e : Object.assign(e, { cancelled: true }); } // a sleeping free host needs about a minute
+      if (mine === entry) return take(r.code, token);
+      quit({ code: r.code, token }).catch(() => {});
+      throw problem('gone', 'cancelled', { cancelled: true });
+    }
+
     function take(code, token) {
+      const old = stored();
+      if (old && old.code !== code) quit(old).catch(() => {}); // one phone, one seat
       seat = { code, token };
       store.setItem(slot, JSON.stringify(seat));
       store.removeItem(`${slot}.save`);
@@ -205,19 +223,12 @@
     }
 
     return {
-      async newRoom(name, settings) {
-        const token = secret(16);
-        return take((await sure('create', { name, settings }, token, 75000)).code, token); // a sleeping free host needs about a minute
-      },
-      async join(code, name) {
-        const token = secret(16);
-        return take((await sure('join', { code: String(code).trim().toUpperCase(), name }, token, 75000)).code, token);
-      },
-      async resume() {
-        if (!seat) {
-          try { seat = JSON.parse(store.getItem(slot)); } catch (e) { seat = null; }
-        }
-        if (!seat || !seat.code || !seat.token) return false;
+      newRoom: (name, settings) => enter('create', { name, settings }),
+      join: (code, name) => enter('join', { code: String(code).trim().toUpperCase(), name }),
+      async resume(only) {
+        const s = seat || stored();
+        if (!s || (only && s.code !== only)) return false;
+        seat = s;
         connect();
         return true;
       },
@@ -235,6 +246,17 @@
         return job;
       },
       room(op, more) {
+        if (op === 'leave') { // done at once on this phone, also while the server sleeps: nothing may pull the player back in
+          entry++;
+          if (!seat) return Promise.resolve();
+          const old = seat;
+          run++;
+          if (stream) stream.abort();
+          if (wake) wake();
+          forget();
+          status('idle');
+          return quit(old);
+        }
         if (!seat) return Promise.reject(problem('noSeat', 'You are not in a room'));
         return sure('room', Object.assign({}, more, { code: seat.code, op }), seat.token, 20000);
       },

@@ -12,7 +12,7 @@
     boot() {
       A = root.App; name = A.store.get(NAME) || '';
       net = root.Net.create({ url: base, slot: 'breakopen.seat', onView: seen, onStatus: status, onUpdate: () => location.reload() });
-      net.resume().then(had => { if (had && asked && net.code() !== asked) { net.room('leave').catch(() => {}); } if (had) { Online.on = true; if (!last) wait('Returning to your room…'); } else if (asked) door(); });
+      back(asked).then(had => { if (!had && asked) door(); });      // a link to another room: the seat you have is kept until you really join there
       document.addEventListener('input', e => { if (e.target.id === 'nm') { name = e.target.value.slice(0, 16); A.store.set(NAME, name); } if (e.target.id === 'cd') { e.target.value = code = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); } });
       document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'cd') join(); });
       root.addEventListener('offline', () => { if (Online.on) banner('No connection. Trying again…'); });      // cleared when the line is back
@@ -20,10 +20,11 @@
     click(go, b) {
       if (go === 'back' && Online.on && last && last.room.status === 'lobby') { lobby(last); return true; }
       if (b.dataset.net) { set(b.dataset.net, b.dataset.v); return true; }
-      const f = { online: () => { note = ''; door(); }, create, join, share, netstart: () => room('start'), netagain: () => room('again'), netleave: () => leave(b), netfree: () => room('free', { seat: b.dataset.seat }), netlook: () => A.hide() }[go];
+      const f = { online: () => { note = ''; back().then(had => { if (!had) door(); }); }, create, join, share, netstart: () => room('start'), netagain: () => room('again'), netleave: () => leave(b), netfree: () => room('free', { seat: b.dataset.seat }), netlook: () => A.hide() }[go];
       if (!f) return false; f(); return true;
     }
   };
+  const back = async only => { const had = await net.resume(only); if (had) { Online.on = true; if (!last) wait('Returning to your room…'); } return had; };
   const fail = e => { note = e.message || 'Something went wrong. Try again.'; };
 
   /* ---------- the way in ---------- */
@@ -37,14 +38,14 @@
   const wait = t => A.card(`<h2>${esc(t)}</h2><p>The server may need about a minute to wake up if nobody has played for a while.</p><button class="alt" data-go="netleave">Cancel</button>`);
   async function enter(work, text) {
     if (busy) return; busy = true; note = ''; wait(text);
-    try { await work(); Online.on = true; } catch (e) { fail(e); busy = false; if (!Online.on) door(); return; } busy = false;
+    try { await work(); Online.on = true; history.replaceState(null, '', `?r=${net.code()}`); } catch (e) { if (e.cancelled) return; fail(e); busy = false; if (!Online.on) door(); return; } busy = false;
   }
   const create = () => enter(() => net.newRoom(name || 'Player', { map: A.pick.map, seats: +A.pick.rivals + 1, botLevel: A.pick.level }), 'Opening a room…');
   const join = () => { if (code.length !== 4) { note = 'A room code has 4 letters.'; return door(); } enter(() => net.join(code, name || 'Player'), 'Joining…'); };
   async function room(op, more) { try { await net.room(op, more); note = ''; } catch (e) { fail(e); if (ui && last && last.game) ui.toast(note); else if (last) lobby(last); } }
   const set = (key, v) => room('settings', { settings: { [key]: /^\d+$/.test(v) ? +v : v } });
   /* in a running match one stray tap must not hand your army to a bot */
-  function leave(b) { if (b && b.closest('.extra') && last && last.room.status === 'playing' && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to leave'; return; } net.room('leave').catch(() => {}); setTimeout(() => { if (Online.on) gone(''); }, 1500); if (!last) gone(''); }
+  function leave(b) { if (b && b.closest('.extra') && last && last.room.status === 'playing' && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to leave'; return; } net.room('leave').catch(() => {}); gone(''); }
   async function share() {
     const url = linkTo(last.room.code), text = `Play Break Open with me. Room ${last.room.code}`;
     try { if (navigator.share) { await navigator.share({ title: 'Break Open', text, url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
@@ -96,7 +97,7 @@
     if (!result.done || result.done !== matchNo) { result.done = matchNo; Feel.play({ type: won ? 'win' : 'loss', player: won ? me : s.winner }, null, { still: true }); }
   }
   function gone(text) {
-    Online.on = false; last = null; matchNo = -1; over = null; banner(''); if (ui) { ui.end(); ui = null; } A.box(); Sound.bed(false); note = text; code = '';
+    Online.on = busy = false; last = null; matchNo = -1; over = null; banner(''); if (ui) { ui.end(); ui = null; } A.box(); Sound.bed(false); note = text; code = '';
     if (location.search) history.replaceState(null, '', location.pathname); if (text) door(); else A.home();
   }
   let late = 0;
