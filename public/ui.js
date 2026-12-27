@@ -498,7 +498,7 @@
   const powerOf = (book, id) => (book.rules.powers || []).find(w => w.id === id) || { id, name: id, text: '', does: 'power' };
   const powerUsed = (book, p) => (book.state.powers || {})[p] || null;
   const powerNow = (book, id) => ((book.mine() && book.legal && book.legal.powers) || []).find(w => w.id === id) || null;
-  const powerPast = (book, p) => { const u = powerUsed(book, p); return u ? `Used the power ${esc(powerOf(book, u.id).name)}${u.at ? ' on ' + esc(book.lands[u.at].name) : ''} in round ${u.turn}.` : 'Has not used a power yet.'; };
+  const powerPast = (book, p) => { const u = powerUsed(book, p); return u ? `Used ${esc(powerOf(book, u.id).name)}${u.at ? ' on ' + esc(book.lands[u.at].name) : ''} in round ${u.turn}.` : 'Has not used a power yet.'; };
   const damaged = book => book.map.territories.flatMap(t => book.land(t.id).owner === book.me ? book.land(t.id).troops.filter(q => q.hp < book.unit(q.unit).hp).map(q => ({ ...q, at: t.id })) : []);
 
   function powerSheet(book) {
@@ -524,7 +524,7 @@
     const w = powerOf(book, e.power), who = e.player === book.me ? 'You' : book.name(e.player), at = e.at ? book.lands[e.at].name : '';
     if (e.hits) { const dead = e.hits.filter(h => !h.hp).length, hurt = e.hits.filter(h => h.hp && h.hp < h.was).length;
       return { head: `${who} used ${w.name} on ${at}`, line: (e.enemy === book.me ? 'Your troops: ' : '') + (dead || hurt ? list([dead ? `${dead} destroyed` : '', hurt ? `${hurt} damaged` : ''].filter(Boolean)) : 'every bomb missed') }; }
-    if (e.healed) return { head: `${who} used ${w.name}`, line: `${count(e.healed.length, 'troop')} healed${w.gives ? `, and ${list(RES.filter(r => w.gives[r]).map(r => `${w.gives[r]} ${r}`))}` : ''}` };
+    if (e.healed) return { head: `${who} used ${w.name}`, line: [e.healed.length ? `${count(e.healed.length, 'troop')} healed` : '', w.gives ? (RES.every(r => w.gives[r] === w.gives[RES[0]]) ? `${w.gives[RES[0]]} of each resource` : words(w.gives)) : ''].filter(Boolean).join(', ') || 'nobody was hurt' };
     return { head: `${who} used ${w.name} in ${at}`, line: `${count(e.troops.length, 'new troop')} there` };
   }
   const powerMarks = (book, e) => { const icon = powerOf(book, e.power).does, vars = book.vars(e.player), one = (id, text) => ({ id, icon, text, vars }); if (e.hits) return [one(e.at, '−' + e.hits.reduce((n, h) => n + h.was - h.hp, 0))]; if (e.troops) return [one(e.at, '+' + e.troops.length)];
@@ -721,7 +721,7 @@
       send: () => run({ type: view.order.kind, from: view.order.from, to: view.order.to, units: [...view.picked] }),
       give: d => { view.give = d.id; if (view.get === d.id) view.get = null; draw(true); }, get: d => { view.get = d.id; draw(true); }, paytrade: () => { const a = { type: 'trade', give: view.give, get: view.get }; run(a); },
       power: () => { known.power = 1; map.select(null); map.settle(); toastEl.classList.remove('on'); show({ type: 'power' }); }, powerpick: d => powerAim(d.id), powergo: () => run(Object.assign({ type: 'power', id: view.power }, view.at ? { at: view.at } : {})),
-      powersee: d => { const e = told[+d.id]; if (!e) return; if (e.hits) return powerShow(e); told = told.filter(q => q !== e); notes(); },
+      powersee: d => { const e = told[+d.id]; if (!e) return; told = told.filter(q => q !== e); notes(); if (e.hits) powerShow(e); },
       rival: d => { map.select(null); toastEl.classList.remove('on'); show({ type: 'rival', id: +d.id }); }, newsok: () => { news = []; notes(); }, trucesure: () => { view.sure = true; draw(true); }, trucekeep: () => close(),
       truceoffer: d => run({ type: 'truceOffer', who: +d.id }), truceyes: d => run({ type: 'truceAccept', who: +d.id }), truceno: d => run({ type: 'truceRefuse', who: +d.id }), trucebreak: d => run({ type: 'truceBreak', who: +d.id })
     };
