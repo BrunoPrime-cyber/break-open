@@ -542,7 +542,7 @@
     const tie = { capitals: 'more capitals', land: 'more land', army: 'the stronger army' }[E.tie];
     const how = E.how === 'capitals' ? `${W} took all ${all} capitals, in round ${E.round}.` : E.how === 'last' ? `${W} ${was(w).replace('was', 'is').replace('were', 'are')} the last one standing, in round ${E.round}.`
       : E.tie ? `The last round is over. ${W} and ${S === 'You' ? 'you' : S} both had ${E.points[w]} points${tie ? `, and ${W === 'You' ? 'you' : W} had ${tie}` : ''}.` : `The last round is over. ${W} had the most points: ${E.points[w]}, ${S === 'You' ? 'you' : S} had ${E.points[E.second]}.`;
-    const t = E.turning, most = 'had the most land', since = E.lead == null ? '' : E.lead < st.since ? `${W} ${most} from start to finish.` : t && t.round === E.lead ? `From then on ${W === 'You' ? 'you' : W} ${most}.` : `${W} ${most} from round ${E.lead} on.`;
+    const t = E.turning, most = 'had the most land', since = E.lead == null || (t && E.lead === E.round) ? '' : E.lead === E.round && E.round > 1 ? `${W} pulled ahead in land only in the last round.` : E.lead < st.since ? `${W} ${most} from start to finish.` : t && t.round === E.lead ? `From then on ${W === 'You' ? 'you' : W} ${most}.` : `${W} ${most} from round ${E.lead} on.`;
     const turn = t ? `<b>Turning point, round ${t.round}:</b> ${esc(capitalSay(book, w, t.from, t.at))}. ${esc(since)}` : esc(since) || (E.how === 'points' && !E.tie && E.points[w] - E.points[E.second] <= 3 ? 'It stayed close to the very end.' : '');
     const rows = P.map((p, i) => i).sort((a, b) => (b === w) - (a === w) || E.points[b] - E.points[a]), pts = E.how === 'points';
     const best = q => q ? `${Icons.svg(q.unit, { size: 18 })}<span><b>${esc(book.unit(q.unit).name)}</b> destroyed ${q.kills}${q.fell ? `, fell in round ${q.fell}` : ''}</span>` : '<span>No troop destroyed another</span>';
@@ -816,7 +816,7 @@
           for (const f of b) if (f.defOwner === me) { news.push(f); if (!quick) { ui.toast(`${ui.book.name(who)} attacks ${names(f.to)}. ${fate(f)}`); await wait(700); } }
           if (g % 12 === 0) await wait(0); }
         past.add(news); refresh(); if (over(S) && opts.onOver) opts.onOver(S); if (over(S)) return ui.toast(S.winner === me ? 'You win the match' : `${ui.book.name(S.winner)} wins the match`);
-        if (ui.recapped()) return;       // the recap on the map says it all
+        if (ui.recapped()) return ui.toast('Your turn');       // the recap on the map says the rest, and the last thing said about one attack may be out of date
         if (news.length) { const gone = news.find(q => q.winner === 'atk' && land(q.to).founder === me && READ.land(S, q.to).owner !== me), f = gone || news.find(q => q.winner === 'atk') || news[0], lost = news.filter(q => q.winner === 'atk').length; ui.toast(gone || news.length === 1 ? `${ui.book.name(f.atkOwner)} attacked ${names(f.to)}. ${fate(f)}` : `Attacked ${news.length} times. You lost ${lost ? count(lost, 'territory', 'territories') : 'nothing'}.`, { label: 'Watch', run: () => ui.battle(f) }); }
         else ui.toast('Your turn. Nobody attacked you.');
       }
