@@ -14,8 +14,8 @@
     P: { id: 'P', icon: 'PAR', name: 'Paratroopers', money: 4, oil: 0, beats: 'RAF', jump: 3, line: 'Land up to 3 lands away. Fight like Infantry.' },
   };
   const ORDER = ['I', 'R', 'T', 'A', 'F', 'P'], FIGHT = ['I', 'R', 'T', 'P'], LATER = ['A', 'F', 'P'];
-  const RULES = { rounds: 15, planMs: 45000, start: { money: 5, oil: 2 }, capital: 4, city: 2, land: 1, revenge: { I: 2, R: 2, T: 2 }, bounty: 3, crownFrom: 3, boost: { 3: { slate: 3, harbor: 1 }, 4: { market: 3 }, 5: { golden: 5, harbor: 3, frozen: 1 } } };
-  const HOMES = { 2: ['harbor', 'golden'], 3: ['slate', 'harbor', 'honey'], 4: ['harbor', 'market', 'frozen', 'fog'], 5: ['wells', 'harbor', 'golden', 'frozen', 'fog'] };
+  const RULES = { rounds: 15, planMs: 45000, start: { money: 5, oil: 2 }, capital: 4, city: 2, land: 1, revenge: { I: 2, R: 2, T: 2 }, bounty: 5, crownFrom: 3, boost: { 4: { dates: 8 }, 5: { stairs: 6, harbor: 7, silent: 8 } } };
+  const HOMES = { 2: ['slate', 'golden'], 3: ['dates', 'harbor', 'shell'], 4: ['dates', 'stairs', 'frozen', 'shell'], 5: ['dates', 'stairs', 'harbor', 'silent', 'fog'] };
   const OIL = ['orchard', 'lantern', 'market', 'banks', 'reeds', 'mills', 'gull'];
   const rng = (seed) => { let h = 2166136261; for (const c of String(seed)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return () => { h = (h + 0x6D2B79F5) | 0; let t = Math.imul(h ^ (h >>> 15), 1 | h); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
   const size = (u) => ORDER.reduce((n, k) => n + ((u && u[k]) || 0), 0), copy = (o) => JSON.parse(JSON.stringify(o));
@@ -43,8 +43,8 @@
   // the crown: whoever holds the most land, from round 3. Taking land from the crown pays extra.
   function crown(s) { if (s.round < RULES.crownFrom) return null; const n = s.players.map((_, p) => own(s, p).length), top = Math.max(...n); return n.filter((x) => x === top).length === 1 && top > 0 ? n.indexOf(top) : null; }
   function income(s, p, map) { const B = board(map); let money = 0, oil = 0; for (const id of own(s, p)) { money += s.homes.includes(id) ? RULES.capital : B.city(id) ? RULES.city : RULES.land; if (B.oil(id)) oil++; } return { money, oil }; }
-  // where bought troops may appear: capitals and cities; without any, everywhere
-  function yards(s, p, map) { const B = board(map), all = own(s, p), l = all.filter((id) => s.homes.includes(id) || B.city(id)); return l.length ? l : all; }
+  // where bought troops may appear: on every land the player owns
+  const yards = (s, p) => own(s, p);
   // where a group may go: { id: 'move' | 'attack' | 'jump' }
   function reach(s, p, from, units, map) {
     const B = board(map), out = {}, kinds = ORDER.filter((k) => units[k]);
