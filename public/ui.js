@@ -357,9 +357,7 @@
     if (ph !== 'fortify' && next.length && next.every(t => pactWith(book, book.land(t.id).owner))) return 'Every land next to this one is under a truce with you.';
     if (T.every(q => q.acted)) return ph === 'war' ? 'These troops are done for this turn.' : ph === 'buy' ? 'These troops have moved, and no enemy is next to them.' : 'These troops have moved. Each moves once.';
     if (ph === 'fortify') return 'No other land of yours is in reach with room.';
-    const by = book.map.territories.filter(t => nextTo(book, id, t.id) && book.land(t.id).owner !== book.me).map(t => book.land(t.id).owner), held = by.find(q => pactWith(book, q));
-    if (by.length && by.every(q => pactWith(book, q))) return `You have a truce with ${book.name(held)}, so there is nobody to attack from here.`;
-    return !by.length ? 'No enemy is next to this land.' : T.some(q => thirsty(book, q)) ? 'No oil left. Tanks and Aircraft cannot attack without it.' : 'These troops cannot attack the lands next to them.';
+    return !next.length ? 'No enemy is next to this land.' : T.some(q => thirsty(book, q)) ? 'No oil left. Tanks and Aircraft cannot attack without it.' : 'These troops cannot attack the lands next to them.';
   }
 
   function territorySheet(book, id, ui) {
