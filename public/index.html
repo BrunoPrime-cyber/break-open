@@ -100,7 +100,7 @@ function card() {
   $('card')._html = null; $('card').innerHTML = view === 'how' ? `<h2>How to play</h2><ul class="how">
     <li><b>Goal:</b> every player has one capital. Take them all to win. After round ${R.turnLimit}, most points wins.</li></ul>
     <ol class="three"><li><b>Build and move.</b> Buy troops and move them, in any order. Buying ends at your first attack.</li><li><b>Attack.</b> Drag an army onto a land next to it: a rival’s, or a grey one that nobody owns. If it wins, it can attack again.</li><li><b>Fortify.</b> Move troops to guard what you took. Then end your turn.</li></ol>
-    <ul class="how">${R.truceRounds ? `<li><b>Truces:</b> tap a rival’s badge at the top to offer one. If they accept, neither of you can attack the other for ${R.truceRounds} rounds. You may break it early, but you pay them ${R.trucePrice} of each resource.</li>
+    <ul class="how">${R.truceRounds ? `<li><b>Truces:</b> tap a rival’s badge at the top to offer one. If they accept, neither of you can attack the other for ${R.truceRounds} rounds. To break it early you must pay them ${R.trucePrice} of each resource, so keep that much in hand.</li>
     ` : ''}<li><b>If you lose your capital</b> you are not out. You lose its income, but you can still buy troops on any land you own and take it back.</li>
     <li><b>Cities</b> pay 2 and heal the troops in them. Other lands pay 1.</li>
     <li><b>Limits:</b> up to ${DATA.troops.stack} troops on each land, and one must stay behind.</li>

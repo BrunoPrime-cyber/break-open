@@ -560,6 +560,9 @@
     if (!Number.isInteger(q) || q < 0 || q >= s.players.length || q === s.player) g.no('unknown', {}, 'Choose another player.');
     return { p: s.player, q, no: (code, msg, n) => g.no('truce.' + code, n == null ? { player: s.players[q].name } : { player: s.players[q].name, n }, msg) };
   }
+  // What breaking a truce costs, and what of that this player does not have. The whole price must be in hand, or spending first would make it free.
+  const breakPrice = (D) => Object.fromEntries(D.resources.map((k) => [k, D.rules.trucePrice]));
+  const breakLack = (s, D, p) => { const o = {}; for (const k of D.resources) { const n = D.rules.trucePrice - (s.players[p].res[k] || 0); if (n > 0) o[k] = n; } return o; };
   function answered(g, a) {
     const { p, q, no } = rival(g, a);
     if (!offerOf(g.s, q, p)) no('noOffer', `${g.s.players[q].name} has no open offer for you.`);
@@ -809,7 +812,7 @@
     if (step !== 'over' && D.rules.truceRounds > 0) state.players.forEach((_, q) => {
       if (q === p || !state.players[q].alive) return;
       if (offerOf(state, q, p)) out.truces.answer.push(q);
-      else if (pactOf(state, p, q)) { if (step !== 'fortify') out.truces.end.push(q); }
+      else if (pactOf(state, p, q)) { if (step !== 'fortify' && !sum(breakLack(state, D, p))) out.truces.end.push(q); }
       else if (step === 'buy' && !offerOf(state, p, q) && !truceBar(state, D, p, q)) out.truces.offer.push(q);
     });
     if (step !== 'over') {
@@ -1068,10 +1071,13 @@
       tellTruce(g, 'refuse', p, q);
     },
     truceBreak(g, a) {
-      const { s, D } = g, { p, q, no } = rival(g, a), pact = pactOf(s, p, q), paid = {};
+      const { s, D } = g, { p, q, no } = rival(g, a), pact = pactOf(s, p, q), paid = breakPrice(D), lack = breakLack(s, D, p);
       if (!pact) no('none', `You have no truce with ${s.players[q].name}.`);
       if (s.phase === 'fortify') no('late', 'Your attacks are over this turn. You can break the truce on your next turn.');
-      for (const k of D.resources) { const n = Math.min(D.rules.trucePrice, s.players[p].res[k] || 0); if (n > 0) paid[k] = n; }
+      if (sum(lack)) {
+        const missing = Object.keys(lack).map((k) => `${lack[k]} ${k}`).join(', ');
+        g.no('truce.price', { n: D.rules.trucePrice, missing }, `Breaking a truce costs ${D.rules.trucePrice} of each resource. You are missing ${missing}.`);
+      }
       g.pay(p, paid, -1); g.pay(q, paid, 1);
       setTruces(g, { pacts: s.truces.pacts.filter((x) => x !== pact), broke: Object.assign({}, s.truces.broke, { [p]: s.turn }) });
       tellTruce(g, 'broken', p, q, { paid });
