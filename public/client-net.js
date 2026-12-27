@@ -201,8 +201,8 @@
     const beat = setInterval(() => {
       if (!seat || state === 'replaced') return;
       if (state === 'online' && Date.now() - lastByte > 40000) return connect();
-      const { code, token } = seat;
-      call('ping', { code }, token, 8000).then((r) => (r.line ? behind(code, r.v) : lineLost(code)), (e) => { if (e.lost ? Date.now() - lastByte > 20000 : e.code !== 'err.online.tooFast') lineLost(code); });
+      const { code, token } = seat, at = Date.now();
+      call('ping', { code }, token, 8000).then((r) => (r.line ? behind(code, r.v) : lineLost(code)), (e) => { if (e.lost ? lastByte < at : e.code !== 'err.online.tooFast') lineLost(code); }); // no answer and no news since: open a new line
     }, opt.beatMs || 25000);
     if (beat.unref) beat.unref();
 
