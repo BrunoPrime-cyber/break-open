@@ -112,10 +112,10 @@
       for (const w of legal.powers) for (const id of w.at ? best4(w.at, urge) : [null]) {
         const a = Object.assign({ type: 'power', id: w.id }, id ? { at: id } : {}); let gain = 0;
         for (let k = 0; k < 3; k++) {
-          const s = E.apply(E.reseed(S, `power${k}/${seed}/${S.turn}`), a).state, was = (q) => at(q).troops, now = (q) => s.territories[q].troops, open = new Map(); gain += .8 * (total(s.players[me].res) - total(S.players[me].res));
+          const s = E.apply(E.reseed(S, `power${k}/${seed}/${S.turn}`), a).state, was = (q) => at(q).troops, now = (q) => s.territories[q].troops, open = new Map(); gain += (S.phase === 'buy' ? 1.5 : 1) * (total(s.players[me].res) - total(S.players[me].res));  // while buying is open it becomes troops at once, where they are needed most
           for (const q of T.map((t) => t.id).filter((x) => s.territories[x] !== at(x))) {
             const diff = army(now(q)) - army(was(q));
-            if (mine(q)) { gain += .8 * diff; if (hot(q)) gain += Math.max(0, threat(q, was(q)) - threat(q, now(q))) * value(q); }
+            if (mine(q)) { gain += .8 * diff; if (hot(q)) gain += .5 * Math.max(0, threat(q, was(q)) - threat(q, now(q))) * value(q); }
             else { gain -= .9 * diff * Math.min(1.3, value(q) > .2 ? 1 : .2); for (const n of near(q)) if (mine(n)) gain += .5 * Math.max(0, odds(crewOf(was(q), by[n].terrain), at(n).troops, by[n].terrain) - odds(crewOf(now(q), by[n].terrain), at(n).troops, by[n].terrain)) * value(n); }
             for (const n of near(q)) if (mine(q) !== mine(n)) { const to = mine(q) ? n : q, from = mine(q) ? q : n; open.set(to, Math.max(open.get(to) || 0, chance(to, from, was, now))); }
           }
@@ -124,7 +124,7 @@
         gain = gain / 3 * (L.noise ? .6 + .8 * rnd('power', w.id, id) : 1);
         if (!best || gain > best.gain) best = { gain, a };
       }
-      const left = rules.turnLimit > 0 ? rules.turnLimit - S.turn : 9, bar = left < 2 ? 1 : Math.max(5, 14 - .8 * (S.turn - rules.powerFrom));
+      const left = rules.turnLimit > 0 ? rules.turnLimit - S.turn : 9, bar = left < 2 ? 1 : Math.max(9, 25 - 1.3 * (S.turn - rules.powerFrom));
       return best && best.gain > bar ? best.a : null;
     }
 

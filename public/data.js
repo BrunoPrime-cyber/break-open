@@ -433,32 +433,32 @@ const DATA = {
   {
    "id": "air",
    "name": "Air strike",
-   "text": "Bomb any rival land: 2 dice for each troop there. The last one survives.",
+   "text": "Bomb any rival land: 3 dice for each troop there. The last one survives.",
    "does": "bomb",
-   "dice": 2,
+   "dice": 3,
    "need": 4
   },
   {
    "id": "help",
    "name": "Emergency troops",
-   "text": "3 Infantry appear at once on a land of yours.",
+   "text": "2 Infantry and a Tank appear at once on a land of yours.",
    "does": "troops",
    "troops": [
     "INF",
     "INF",
-    "INF"
+    "TNK"
    ]
   },
   {
    "id": "supplies",
    "name": "Fresh supplies",
-   "text": "All your troops are back to full health, and you get 2 of each resource.",
+   "text": "All your troops are back to full health, and you get 3 of each resource.",
    "does": "supply",
    "gives": {
-    "food": 2,
-    "steel": 2,
-    "oil": 2,
-    "money": 2
+    "food": 3,
+    "steel": 3,
+    "oil": 3,
+    "money": 3
    }
   }
  ],
