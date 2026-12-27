@@ -1,0 +1,244 @@
+/* Online play for the page. No dependencies. In a browser: window.Net.create({...}); in Node: require('./client-net.js').
+
+  const net = Net.create({ onView(v) {}, onStatus(s) {} });
+  await net.resume()                      true when this phone still had a seat (call it when the page opens)
+  await net.newRoom(name, { seats, turnSecs, botLevel })   -> room code
+  await net.join(code, name)
+  await net.send(action)                  same actions as engine.js; rejects with an Error that has .code and .params for strings.json
+  await net.room('start' | 'again' | 'settings' | 'name' | 'free' | 'leave', { ... })
+  onView: { room, me, game: { state, legal, waiting, msLeft, endsAt, ... } | null, events }; game.state has the engine's shape without state.data; game.map and game.homes say which board it is
+  onStatus: { state: 'idle|connecting|online|reconnecting|replaced|removed|gone', tries }
+*/
+(function (root, make) {
+  if (typeof module === 'object' && module.exports) module.exports = make();
+  else root.Net = make();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const secret = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+  const problem = (key, text, more) => Object.assign(new Error(text), { code: key.startsWith('err.') ? key : `err.online.${key}`, params: {} }, more);
+
+  function create(opt) {
+    const base = opt.url || '';
+    const slot = opt.slot || 'game.seat';
+    const memory = {};
+    const store = opt.storage || {
+      getItem(k) { try { return localStorage.getItem(k); } catch (e) { return memory[k] || null; } },
+      setItem(k, v) { memory[k] = v; try { localStorage.setItem(k, v); } catch (e) { /* private mode: the seat lives until the page closes */ } },
+      removeItem(k) { delete memory[k]; try { localStorage.removeItem(k); } catch (e) { /* same */ } },
+    };
+    let seat = null; // { code, token }
+    let page = ''; // which version of the game this page is
+    let last = null;
+    let lastByte = 0;
+    let run = 0; // goes up whenever the current connection must be given up
+    let stream = null;
+    let wake = null; // ends the pause between two tries
+    let tries = 0;
+    let state = 'idle';
+    let queue = Promise.resolve();
+    let hiddenAt = 0;
+
+    const status = (s) => {
+      if (s === state && s !== 'reconnecting') return;
+      state = s;
+      if (opt.onStatus) opt.onStatus({ state: s, tries });
+    };
+
+    // One request. A lost connection or a host that is still waking up gives an error with `lost` set.
+    async function call(route, body, token, ms = 10000) {
+      const stop = new AbortController();
+      const t = setTimeout(() => stop.abort(), ms);
+      let r;
+      let b;
+      try {
+        r = await fetch(`${base}/api/${route}`, {
+          method: 'POST', signal: stop.signal, cache: 'no-store', body: JSON.stringify(body),
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        });
+        b = await r.json();
+      } catch (e) {
+        throw problem('lost', 'No connection to the game', { lost: true });
+      } finally {
+        clearTimeout(t);
+      }
+      if (r.ok) return b;
+      throw problem(b.code || 'err.online.lost', b.error || 'No connection to the game', { params: b.params || {}, lost: r.status === 502 || r.status === 503 || r.status === 504 });
+    }
+
+    // Repeats a request until it is answered. Every request may be repeated safely: seats go by token, actions by id.
+    async function sure(route, body, token, ms) {
+      const end = Date.now() + ms;
+      for (let pause = 400; ; pause = Math.min(pause * 2, 5000)) {
+        try {
+          return await call(route, body, token);
+        } catch (e) {
+          if (!e.lost || Date.now() + pause > end) throw e;
+          await wait(pause);
+        }
+      }
+    }
+
+    function forget() {
+      seat = null;
+      last = null;
+      store.removeItem(slot);
+      store.removeItem(`${slot}.save`);
+    }
+
+    function take(code, token) {
+      seat = { code, token };
+      store.setItem(slot, JSON.stringify(seat));
+      store.removeItem(`${slot}.save`);
+      connect();
+      return code;
+    }
+
+    function onMessage(m) {
+      if (m.t === 'save') {
+        store.setItem(`${slot}.save`, m.save);
+      } else if (m.t === 'offer') {
+        const save = store.getItem(`${slot}.save`);
+        if (save) call('restore', { save }, seat.token).catch(() => {});
+      } else if (m.t === 'view') {
+        if (m.game) {
+          m.game.endsAt = Date.now() + m.game.msLeft; // by this phone's own clock
+        }
+        if (!page) page = m.dataId;
+        else if (page !== m.dataId && opt.onUpdate) return opt.onUpdate(); // the server has a newer version of the game
+        last = m;
+        tries = 0;
+        status('online');
+        if (opt.onView) opt.onView(m);
+      } else if (m.t === 'bye') {
+        if (m.reason === 'restarting') return;
+        run++;
+        if (m.reason !== 'replaced') forget(); // 'removed' by the host or by leaving, or the room is 'gone'
+        status(m.reason);
+      }
+    }
+
+    async function read(mine) {
+      stream = new AbortController();
+      const r = await fetch(`${base}/api/stream?code=${encodeURIComponent(seat.code)}`, {
+        headers: { Authorization: `Bearer ${seat.token}`, Accept: 'text/event-stream' }, signal: stream.signal, cache: 'no-store',
+      });
+      if (mine !== run) return;
+      if (!r.ok || !String(r.headers.get('content-type')).startsWith('text/event-stream')) {
+        let b = {};
+        try { b = await r.json(); } catch (e) { /* the host's own waking-up page */ }
+        if (b.code === 'err.online.noRoom') return bringBack(mine);
+        if (b.code === 'err.online.noSeat') onMessage({ t: 'bye', reason: 'removed' });
+        return;
+      }
+      const reader = r.body.getReader();
+      const decode = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done || mine !== run) return;
+        lastByte = Date.now();
+        buffer += decode.decode(value, { stream: true });
+        for (let i; (i = buffer.indexOf('\n\n')) >= 0 && mine === run; buffer = buffer.slice(i + 2)) {
+          if (buffer.startsWith('data: ')) {
+            let m;
+            try { m = JSON.parse(buffer.slice(6, i)); } catch (e) { continue; }
+            onMessage(m);
+          }
+        }
+      }
+    }
+
+    // The server restarted and forgot the room: hand it our sealed copy.
+    async function bringBack(mine) {
+      const save = store.getItem(`${slot}.save`);
+      try {
+        if (!save) throw problem('gone', 'gone');
+        await call('restore', { save }, seat.token);
+        tries = 0;
+      } catch (e) {
+        if (mine === run && !e.lost && e.code !== 'err.online.tooFast') onMessage({ t: 'bye', reason: 'gone' });
+      }
+    }
+
+    async function connect() {
+      const mine = ++run;
+      if (stream) stream.abort();
+      if (wake) wake();
+      status(state === 'online' ? 'reconnecting' : 'connecting');
+      while (mine === run && seat) {
+        try { await read(mine); } catch (e) { /* lost */ }
+        if (mine !== run || !seat) return;
+        tries++;
+        status('reconnecting');
+        await Promise.race([wait(Math.min(250 * 2 ** tries, 5000) * (0.7 + Math.random() * 0.6)), new Promise((r) => (wake = r))]);
+      }
+    }
+
+    // Signs of life: tells the server this phone is here (and keeps a free host awake during a match), and notices a dead line.
+    const beat = setInterval(() => {
+      if (!seat || state === 'replaced') return;
+      if (state === 'online' && Date.now() - lastByte > 40000) return connect();
+      call('ping', { code: seat.code }, seat.token, 8000).catch(() => {});
+    }, opt.beatMs || 25000);
+    if (beat.unref) beat.unref();
+
+    // A phone that was locked or changed network often keeps a dead line that looks alive: start a new one at once.
+    const back = () => { if (seat && state !== 'replaced') connect(); };
+    const seen = () => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 3000) back();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', seen);
+      window.addEventListener('online', back);
+      window.addEventListener('pageshow', (e) => { if (e.persisted) back(); });
+    }
+
+    return {
+      async newRoom(name, settings) {
+        const token = secret(16);
+        return take((await sure('create', { name, settings }, token, 75000)).code, token); // a sleeping free host needs about a minute
+      },
+      async join(code, name) {
+        const token = secret(16);
+        return take((await sure('join', { code: String(code).trim().toUpperCase(), name }, token, 75000)).code, token);
+      },
+      async resume() {
+        if (!seat) {
+          try { seat = JSON.parse(store.getItem(slot)); } catch (e) { seat = null; }
+        }
+        if (!seat || !seat.code || !seat.token) return false;
+        connect();
+        return true;
+      },
+      // Sends one action at a time, in order, each bound to the phase the player was looking at when tapping.
+      send(action) {
+        if (!seat || !last || !last.game) return Promise.reject(problem('noMatch', 'No match is running'));
+        const { code, token } = seat;
+        const body = { code, id: secret(8), stamp: last.game.stamp, action };
+        const job = queue.then(() => sure('act', body, token, 20000));
+        queue = job.catch(() => {});
+        return job;
+      },
+      room(op, more) {
+        if (!seat) return Promise.reject(problem('noSeat', 'You are not in a room'));
+        return sure('room', Object.assign({}, more, { code: seat.code, op }), seat.token, 20000);
+      },
+      view: () => last,
+      status: () => state,
+      code: () => (seat ? seat.code : null),
+      close() { // stops the connection; the seat stays stored for resume()
+        run++;
+        clearInterval(beat);
+        if (stream) stream.abort();
+        if (wake) wake();
+        seat = null;
+        status('idle');
+      },
+    };
+  }
+
+  return { create };
+});

@@ -1,0 +1,662 @@
+/* ui.js - the war table: map, sheets, battle replay. Needs icons.js and style.css. No framework, no network.
+
+   Every part is a function that takes data and callbacks and knows nothing about the engine:
+     WarUI.mount(root, {map, troops, rules, me, cb})  -> ui
+       ui.update(state, legal)        draw a new state
+       ui.battle(info)                replay a finished fight (shape: see BATTLE REPLAY), resolves when the player closes it
+       ui.toast(text, {label, run})   one line, with an optional button
+       ui.open(territoryId) / ui.openBuy(at) / ui.openOrder(from,to) / ui.openGuide() / ui.openTrade() / ui.close()
+     cb = { act(action), odds(from,to,unitIds,kind) -> 0..1, endTurn(), hurry() }
+     WarUI.connect(root, Engine, state, opts)  wires all of that to engine/engine.js.
+   If the engine names a state field differently, change READ below and nothing else. */
+(function (root) {
+  'use strict';
+  const Icons = root.Icons;
+  const RES = ['food', 'steel', 'oil', 'money'];
+  const RES_NAME = { food: 'Food', steel: 'Steel', oil: 'Oil', money: 'Money' };
+  /* Tested for red-green and blue-yellow colour blindness; each also has a shape and a border pattern. */
+  const PALETTE = ['#1F55A5', '#C2402A', '#E3AE2B', '#B77BB0', '#33393D', '#7FA65A'];
+  const DASH = ['', '9 6', '2 5', '18 4 3 4', '4 9', '14 9'];
+
+  /* ---------- the only place that knows field names of the state ---------- */
+  const READ = {
+    players: s => s.players,
+    current: s => first(s.current, s.player, s.turn && s.turn.player, 0),
+    round: s => first(s.round, s.turnNo, typeof s.turn === 'number' ? s.turn : undefined, 1),
+    land: (s, id) => s.territories[id],
+    res: (s, p) => { const q = s.players[p]; return q.res || q.resources || q.bank || {}; }
+  };
+  function first() { for (const v of arguments) if (v !== undefined && v !== null) return v; }
+
+  /* ---------- small helpers ---------- */
+  const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const calm = () => root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  /* the chance is a sample, so it never claims to be certain; free land is the exception and says so in words */
+  const pct = v => v === FREE ? 'Free' : v < .01 ? '<1%' : v > .99 ? '>99%' : Math.round(v * 100) + '%';
+  const FREE = 1.5;
+  const count = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+  const list = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
+  const hex = a => '#' + a.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+  const mix = (a, b, t) => { a = rgb(a); b = rgb(b); return hex(a.map((v, i) => v * (1 - t) + b[i] * t)); };
+  const lum = h => { const c = rgb(h).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
+  const inkOn = h => lum(h) > .2 ? '#16242B' : '#FFFFFF';
+  const el = (cls, html, tag) => { const d = document.createElement(tag || 'div'); if (cls) d.className = cls; if (html != null) d.innerHTML = html; return d; };
+
+  /* ---------- look-ups shared by all parts ---------- */
+  function makeBook(o) {
+    const units = {}; o.troops.units.forEach((u, i) => { units[u.id] = u; u._i = i; });
+    const lands = {}; o.map.territories.forEach(t => { lands[t.id] = t; });
+    const book = {
+      map: o.map, troops: o.troops, rules: o.rules || {}, me: o.me || 0, units, lands, state: null, legal: null,
+      stack: o.troops.stack || 6,
+      unit: id => units[id] || { id, name: id, hp: 1, cost: {}, hit: {}, bestAt: '', weakness: '' },
+      color: p => p == null ? '#A9AF9B' : (READ.players(book.state)[p].color || PALETTE[p % PALETTE.length]),
+      name: p => p == null ? 'Nobody' : p === book.me ? 'You' : READ.players(book.state)[p].name,
+      vars: p => { const c = book.color(p); return `--pc:${c};--pi:${inkOn(c)};--pd:${mix(c, '#101A20', .42)}`; },
+      land: id => READ.land(book.state, id) || { owner: null, troops: [] },
+      cost: u => RES.map(r => [r, (book.unit(u).cost || {})[r] || 0]).filter(x => x[1]),
+      costSum: u => book.cost(u).reduce((a, x) => a + x[1], 0) || 1,
+      rank: xp => { const r = o.troops.ranks || []; let k = 0; r.forEach((q, i) => { if ((xp || 0) >= q.xp) k = i; }); return k; },
+      rankName: xp => ((o.troops.ranks || [])[book.rank(xp)] || {}).name || '',
+      free: id => book.stack - book.land(id).troops.length,
+      ready: id => { const l = book.land(id); if (l.owner !== book.me || !book.mine()) return []; const can = new Set(); Object.values(book.targets(id)).forEach(k => Object.values(k).forEach(m => m.units.forEach(i => can.add(i)))); return l.troops.filter(t => can.has(t.id)); },
+      mine: () => READ.current(book.state) === book.me && !book.busy,
+      /* the roll a troop needs here: base + terrain + rank, kept within 2 to 6, 7 = never */
+      need: (a, b, terrain, side, xp) => {
+        const base = first((book.unit(a).hit || {})[b], 7); if (base >= 7) return 7;
+        const t = (o.troops.terrain || {})[terrain] || {}; const m = ((t[side] || {})[a] || 0) + ((((o.troops.ranks || [])[book.rank(xp)]) || {}).roll || 0);
+        return Math.max(2, Math.min(6, base + m));
+      },
+      targets: from => { const out = {}; ((book.legal && book.legal.moves) || []).forEach(m => { if (m.from === from && m.units && m.units.length) (out[m.to] = out[m.to] || {})[m.kind] = m; }); return out; },
+      /* everyone who can go: as many as may leave, and at least one who can hold land when it is an attack.
+         Whoever has to stay is the cheapest and most damaged. */
+      crew: (from, to, kind) => {
+        const m = (book.targets(from)[to] || {})[kind]; if (!m) return [];
+        const T = book.land(from).troops, worth = id => { const t = T.find(q => q.id === id); return t ? book.costSum(t.unit) * 10 + t.hp : 0; };
+        const ids = m.units.slice().sort((a, b) => worth(b) - worth(a)), go = ids.slice(0, m.max == null ? ids.length : m.max);
+        if (m.needs && m.needs.length && go.length && !go.some(i => m.needs.includes(i))) go[go.length - 1] = ids.find(i => m.needs.includes(i));
+        /* guns cannot hold land: unless the player picks otherwise, one fighter stays with them */
+        const fights = i => book.unit(T.find(q => q.id === i).unit).capture !== false, stay = T.filter(q => !go.includes(q.id));
+        if (kind !== 'strike' && stay.length && !stay.some(q => fights(q.id)) && go.filter(fights).length > 1) go.splice(go.lastIndexOf(go.filter(fights).pop()), 1);
+        return go;
+      },
+      most: (from, to, kind) => { const m = (book.targets(from)[to] || {})[kind]; return m ? (m.max == null ? m.units.length : m.max) : 0; }
+    };
+    return book;
+  }
+
+  /* Who beats whom, worked out from the troop data so the guide can never disagree with it: both sides spend the same,
+     fight on ground that changes nothing, and every die gives its average. Special rules are not counted. */
+  function duel(book, a, b) {
+    const S = [a, b].map((u, i) => ({ u, hp: u.hp, n: 12 / book.costSum(u.id), pool: 12 / book.costSum(u.id) * u.hp, p: (u.dice || 1) * (7 - book.need(u.id, (i ? a : b).id, '', 'atk', 0)) / 6 })), full = S.map(x => x.pool);
+    for (let r = 1; r <= (book.troops.rounds || 8) && S[0].pool > 0 && S[1].pool > 0; r++) for (const ph of r === 1 ? [1, 0] : [-1]) {
+      const d = S.map(x => ph < 0 || (x.u.first ? 1 : 0) === ph ? x.pool / x.hp * x.p : 0); S[0].pool = Math.max(0, S[0].pool - d[1]); S[1].pool = Math.max(0, S[1].pool - d[0]); }
+    return S[0].pool / full[0] - S[1].pool / full[1];
+  }
+  function matchups(book) {
+    const U = book.troops.units, out = {};
+    U.forEach(a => { const rows = U.filter(b => b !== a).map(b => ({ id: b.id, s: duel(book, a, b) })).sort((x, y) => y.s - x.s);
+      out[a.id] = { beats: rows.filter(q => q.s > .25).slice(0, 3).map(q => q.id), loses: rows.filter(q => q.s < -.25).reverse().slice(0, 3).map(q => q.id) }; });
+    return out;
+  }
+
+  /* ---------- pieces used on several screens ---------- */
+  const resLine = (o, cls, size) => RES.filter(r => o && o[r]).map(r => `<span class="res ${cls || ''}">${Icons.svg(r, { size: size || 18, title: RES_NAME[r] })}<b>${o[r]}</b></span>`).join('');
+  const words = o => list(RES.filter(r => o && o[r]).map(r => o[r] + ' ' + r));
+  const pips = (hp, max) => { let s = ''; for (let i = 0; i < Math.max(max, hp); i++) s += `<i class="${i < hp ? 'on' : ''}"></i>`; return `<span class="pips" role="img" aria-label="health ${hp} of ${max}">${s}</span>`; };
+  const chevron = (book, t, size) => { const k = Math.min(2, book.rank(t.xp)); return k ? Icons.svg('rank' + k, { size: size || 16, title: book.rankName(t.xp), cls: 'rk' }) : ''; };
+  const block = (book, unit, owner, size) => `<span class="block" style="${owner === undefined ? '' : book.vars(owner)};--bs:${size}px">${Icons.svg(unit, { size: Math.round(size * .74) })}</span>`;
+  /* one troop in one glance: its role, its one ability, whom it beats and who beats it */
+  const foes = (book, ids, cls) => ids.map(i => `<span class="g ${cls}">${Icons.svg(i, { size: 22, title: book.unit(i).name })}</span>`).join('');
+  const points = (u, book) => `<div class="pw"><p><b>${esc(u.role)}.</b> ${esc(u.power)}</p><div class="vs"><span>Beats</span>${foes(book, u.strong || [], 'w')}<span>Loses to</span>${foes(book, u.weak || [], 'l')}</div></div>`;
+  const tab = (book, owner, title, extra) => `<header class="tab" style="${book.vars(owner)}"><h2>${owner == null ? '' : Icons.emblemSvg(owner, 16)}<span>${esc(title)}</span>${extra || ''}</h2><button class="x" data-do="close" aria-label="Close">${Icons.svg('close', { size: 20 })}</button></header>`;
+
+  /* ================================================================== MAP
+     Takes any map.json. Optional keys: scenery (land nobody can enter; rock when the map also has peaks), peaks, rivers, links, cityAt.
+     Panning and pinching only slide a ready-drawn layer; the map is drawn again when the finger lifts. */
+  function createMap(host, o) {
+    const NS = 'http://www.w3.org/2000/svg', M = o.map, T = M.territories, W = M.viewBox[0], H = M.viewBox[1];
+    const by = {}; T.forEach(t => { by[t.id] = t; });
+    /* distance to the nearest other block decides how much a block can try to show */
+    const nn = {}; T.forEach(t => { nn[t.id] = Math.min(...T.filter(q => q !== t).map(q => Math.hypot(q.cx - t.cx, q.cy - t.cy)), 1e9); });
+    const med = T.map(t => nn[t.id]).sort((a, b) => a - b)[Math.floor(T.length / 2)] || 100, tall = H / W > 1.2;
+
+    /* coast rings do not need every wiggle: drop points closer than a small step */
+    const thin = (d, gap) => { let x = 0, y = 0; return d.replace(/([ML])\s*(-?[\d.]+)[ ,]+(-?[\d.]+)/g, (m, c, a, b) => { a = +a; b = +b; if (c === 'M' || Math.hypot(a - x, b - y) >= gap) { x = a; y = b; return c + a.toFixed(1) + ' ' + b.toFixed(1); } return ''; }); };
+    const all = T.map(t => t.path).join(''), coast = thin(all + (M.scenery || ''), med * .045);
+    const groups = M.continents.map(c => T.filter(t => t.continent === c.id)), rest = T.filter(t => !M.continents.some(c => c.id === t.continent)); if (rest.length) groups.push(rest);
+    const seaPath = ([a, b]) => { const dx = b.cx - a.cx, dy = b.cy - a.cy; return `M${a.cx} ${a.cy}Q${(a.cx + b.cx) / 2 - dy * .12} ${(a.cy + b.cy) / 2 + dx * .12} ${b.cx} ${b.cy}`; };
+    const run = (p, x) => `M${p[0]} ${p[1]}H${x}`;           // a lane that leaves the map and comes back on the other side
+    const lanes = M.links ? M.links.map(l => { if (!l.wrap) return `M${l.from}L${l.to}`; const [p, q] = l.from[0] < l.to[0] ? [l.from, l.to] : [l.to, l.from]; return run(p, -W * .06) + run(q, W * 1.06); }).join('')
+      : T.flatMap(t => (t.sea || []).filter(s => t.id < s && by[s]).map(s => seaPath([t, by[s]]))).join('');
+    let grid = ''; const gs = med * 1.5; for (let x = -gs * 6; x < W + gs * 6; x += gs) grid += `M${x.toFixed(0)} ${-gs * 8}V${(H + gs * 8).toFixed(0)}`; for (let y = -gs * 8; y < H + gs * 8; y += gs) grid += `M${-gs * 6} ${y.toFixed(0)}H${(W + gs * 6).toFixed(0)}`;
+    /* the far side of every peak in shadow */
+    const shade = (M.peaks || '').replace(/M(-?[\d.]+)[ ,](-?[\d.]+)L(-?[\d.]+)[ ,](-?[\d.]+)L(-?[\d.]+)[ ,](-?[\d.]+)Z/g, (m, a, b, c, d, e, f) => `M${c} ${d}L${e} ${f}L${(+a + +e * 2) / 3} ${f}Z`);
+
+    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('class', 'map');
+    svg.innerHTML = `<defs>${T.map(t => `<clipPath id="cp-${t.id}"><path d="${t.path}"/></clipPath>`).join('')}</defs>
+      <g class="world"><path class="grid" d="${grid}"/><g class="shelf">${[.5, .3, .12].map(q => `<path d="${coast}" style="stroke-width:${med * q}"/>`).join('')}</g>
+      ${M.scenery ? `<path class="scenery${M.peaks ? ' rock' : ''}" d="${M.scenery}"/>` : ''}
+      <g class="lands">${groups.map(g => `<g><path class="rim" d="${g.map(t => t.path).join('')}"/>${g.map(t => `<g class="land" data-t="${t.id}" role="button" tabindex="0" aria-label="${esc(t.name)}"><path class="ground" d="${t.path}"/><g class="relief"></g><path class="band" d="${t.path}" clip-path="url(#cp-${t.id})"/><path class="edge" d="${t.path}"/><path class="shade" d="${t.path}"/><path class="wax" d="${t.path}"/></g>`).join('')}</g>`).join('')}</g>
+      ${M.rivers ? `<path class="river case" d="${M.rivers}"/><path class="river" d="${M.rivers}"/>` : ''}${M.peaks ? `<path class="peaks" d="${M.peaks}"/><path class="peaks dark" d="${shade}"/>` : ''}<path class="lanes" d="${lanes}"/>
+      <g class="names"></g><g class="badges"></g><g class="caps"></g><g class="chips"></g></g>`;
+    host.appendChild(svg);
+    const overlay = document.createElementNS(NS, 'svg'); overlay.setAttribute('class', 'orders'); host.appendChild(overlay);   // arrows live on their own light layer
+    const $ = s => svg.querySelector(s), world = $('.world'), gB = $('.badges'), gN = $('.names'), gK = $('.caps'), gC = $('.chips');
+    const mk = (tag, cls, into) => { const e = document.createElementNS(NS, tag); e.setAttribute('class', cls); into.appendChild(e); return e; };
+    const land = {}, badge = {}, label = {}, cap = {}, box = {}; svg.querySelectorAll('.land').forEach(g => { land[g.dataset.t] = g; });
+    T.forEach(t => { badge[t.id] = mk('g', 'badge', gB); badge[t.id].setAttribute('data-b', t.id); label[t.id] = mk('text', 'nm', gN); label[t.id].textContent = t.name; box[t.id] = land[t.id].querySelector('.ground').getBBox();
+      if (t.capital) { cap[t.id] = mk('g', 'cap', gK); cap[t.id].innerHTML = `<circle r="14" style="fill:${t.flag || '#fff'};stroke:#fff;stroke-width:3"/><circle r="15.5" style="fill:none"/><g style="color:${t.flag ? inkOn(t.flag) : '#16242B'}" transform="translate(-9 -9) scale(${18 / 24})">${Icons.paths('capital')}</g>`; } });
+    const pen = document.createElement('canvas').getContext('2d'); let wide = {}; const measureNames = () => { pen.font = "800 13px 'Fira Table','Fira Sans',sans-serif"; T.forEach(t => { wide[t.id] = pen.measureText(t.name).width + 4; }); }; measureNames();
+
+    /* relief drawn from the shape itself, so any map gets hills, streets and fields */
+    (function relief() {
+      let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, f = v => v.toFixed(1);
+      T.forEach(t => {
+        const p = new Path2D(t.path), bb = box[t.id], step = Math.max(med / 5.2, Math.sqrt(bb.width * bb.height) / 9), s = step * .5; let line = '', fill = '', row = 0;
+        for (let y = bb.y + step * .5; y < bb.y + bb.height; y += step * .8, row++) for (let x = bb.x + (row % 2 ? step * .5 : 0); x < bb.x + bb.width + step; x += step) {
+          const px = x + (rnd() - .5) * step * .4, py = y + (rnd() - .5) * step * .35;
+          if (![[-s, 0], [s, 0], [0, -s], [0, s * .6]].every(d => pen.isPointInPath(p, px + d[0], py + d[1]))) continue;
+          if (t.terrain === 'mountain') { const h = s * (.8 + rnd() * .5), w = s * .85; line += `M${f(px - w)} ${f(py + s * .5)}L${f(px)} ${f(py + s * .5 - h)}L${f(px + w)} ${f(py + s * .5)}`; fill += `M${f(px)} ${f(py + s * .5 - h)}L${f(px + w)} ${f(py + s * .5)}L${f(px + w * .15)} ${f(py + s * .5)}Z`; }
+          else if (t.terrain === 'city') { if (rnd() < .22) continue; const w = s * (.7 + rnd() * .5), h = s * (.55 + rnd() * .5); fill += `M${f(px - w / 2)} ${f(py - h / 2)}h${f(w)}v${f(h)}h${f(-w)}z`; if (rnd() < .5) fill += `M${f(px + w * .62)} ${f(py - h / 2)}h${f(w * .3)}v${f(h * .6)}h${f(-w * .3)}z`; }
+          else if (rnd() < .42) { const w = s * .75; line += `M${f(px - w)} ${f(py)}h${f(w * 1.6)}M${f(px - w * .5)} ${f(py + s * .32)}h${f(w * 1.3)}`; }
+        }
+        land[t.id].querySelector('.relief').innerHTML = `<path class="r-fill ${t.terrain}" d="${fill}"/><path class="r-line ${t.terrain}" d="${line}" style="stroke-width:${(s * .11).toFixed(2)}"/>`;
+      });
+    })();
+
+    /* ----- view: v is what the player sees, drawn is what the layer holds ----- */
+    const v = { k: 1, x: 0, y: 0 }, drawn = { k: 0, x: 0, y: 0 }; let vw = 0, vh = 0, mx = 0, my = 0, inset = { top: 0, bottom: 0 }, kMin = .1, kMax = 4, anim = 0;
+    const fitK = () => Math.min((vw - 12) / W, (vh - inset.top - inset.bottom - 12) / H);
+    function measure() { const r = host.getBoundingClientRect(); vw = r.width; vh = r.height; mx = Math.round(vw * .45); my = Math.round(vh * .22); svg.style.cssText = `left:${-mx}px;top:${-my}px;width:${vw + 2 * mx}px;height:${vh + 2 * my}px`; const f = fitK(); kMin = f * .94; kMax = Math.max(f * 2, 230 / med); }
+    /* the map may leave the screen by a small margin only; an open sheet adds room below so covered places can be lifted clear of it */
+    let extra = 0, kept = null; const EDGE = 60;
+    const lim = (pos, size, a, b) => size <= b - a ? Math.max(a + (b - a - size) / 2 - EDGE, Math.min(a + (b - a - size) / 2 + EDGE, pos)) : Math.max(b - size - EDGE, Math.min(a + EDGE, pos));
+    const clampTo = q => { q.k = Math.max(kMin, Math.min(kMax, q.k)); q.x = lim(q.x, W * q.k, 0, vw); q.y = lim(q.y, H * q.k, inset.top, vh - Math.max(inset.bottom, extra)); return q; };
+    const place = (g, x, y) => g.setAttribute('transform', `translate(${x} ${y}) scale(${1 / drawn.k})`);
+    function commit(to) {
+      const q = to || v, zoomed = q.k !== drawn.k; Object.assign(drawn, { k: q.k, x: q.x, y: q.y }); world.setAttribute('transform', `translate(${(mx + q.x).toFixed(2)} ${(my + q.y).toFixed(2)}) scale(${q.k.toFixed(5)})`);
+      if (zoomed) { svg.style.setProperty('--band', Math.max(2, Math.min(8, med * q.k * .06)) + 'px'); svg.style.setProperty('--rim', Math.max(1.6, Math.min(5, med * q.k * .036)) + 'px'); layout(); }
+      slide();
+    }
+    function slide() { const s = v.k / drawn.k; svg.style.transform = `translate(${v.x + mx - s * (mx + drawn.x)}px,${v.y + my - s * (my + drawn.y)}px) scale(${s})`; if (arrowNow) arrow(...arrowNow); }
+    /* follow the finger; draw again only if it has nearly reached the edge of the ready-drawn layer */
+    function follow() { clampTo(v); const s = v.k / drawn.k; if (Math.abs(v.x - drawn.x * s) > mx * .92 * Math.max(1, s) || Math.abs(v.y - drawn.y * s) > my * .92 * Math.max(1, s) || s < .55) commit(); else slide(); }
+    const said = () => { if (o.onView) o.onView(); };
+    const rest2 = () => { if (v.k !== drawn.k || v.x !== drawn.x || v.y !== drawn.y) commit(); said(); };
+    function glide(k, x, y) {
+      cancelAnimationFrame(anim); const z = clampTo({ k, x, y }), a = { ...v }; if (calm() || (Math.abs(z.k - a.k) < 1e-4 && Math.hypot(z.x - a.x, z.y - a.y) < 1)) { Object.assign(v, z); commit(); return said(); }
+      if (z.k < a.k) commit(z);                                   // zooming out: draw the end first so there is no empty edge on the way
+      const t0 = performance.now(), go = t => { const p = Math.max(0, Math.min(1, (t - t0) / 240)), e = 1 - Math.pow(1 - p, 3); v.k = a.k + (z.k - a.k) * e; v.x = a.x + (z.x - a.x) * e; v.y = a.y + (z.y - a.y) * e; if (p < 1) { slide(); anim = requestAnimationFrame(go); } else { Object.assign(v, z); commit(); said(); } }; anim = requestAnimationFrame(go);
+    }
+    /* bring a set of places into the free part of the screen, never so far out that the blocks turn into numbers */
+    function show(ids, bottom, main, size) {
+      if (bottom && !kept) kept = { k: v.k, x: v.x, y: v.y }; if (!bottom) kept = null; extra = bottom || 0; const top = inset.top, bot = vh - Math.max(extra, inset.bottom), q = ids.map(i => by[i]).filter(Boolean), xs = q.map(t => t.cx), ys = q.map(t => t.cy), m = by[main || ids[0]];
+      const wx = Math.max(...xs) - Math.min(...xs), wy = Math.max(...ys) - Math.min(...ys), best = 128 / med; let k = Math.min((vw - 120) / Math.max(1, wx), (bot - top - 124) / Math.max(1, wy), best * (size || 1)); const lo = Math.min(56 / nn[m.id], best * 1.25, kMax);
+      if (k < lo) return glide(lo, vw / 2 - m.cx * lo, (top + bot) / 2 - m.cy * lo);
+      k = Math.max(kMin, Math.min(kMax, k)); glide(k, vw / 2 - (Math.max(...xs) + Math.min(...xs)) / 2 * k, (top + bot) / 2 + 6 - (Math.max(...ys) + Math.min(...ys)) / 2 * k);
+    }
+    /* closing a sheet puts the map back where the player had it, unless they moved it meanwhile */
+    const settle = () => { if (!extra && !kept) return; extra = 0; const q = kept || v; kept = null; glide(q.k, q.x, q.y); };
+    function fitAll() { extra = 0; kept = null; const k = fitK(); glide(k, (vw - W * k) / 2, inset.top + (vh - inset.top - inset.bottom - H * k) / 2); }
+
+    /* ----- blocks: the mix of troops, as much of it as there is room for -----
+       3 = every troop, 2.5 = up to three types with a tally, 2 = two types, 1 = main type and number, 0 = number only */
+    let data = {}, level = {}, size = {}; const LEVELS = [3, 2.5, 2, 1, 0], side = d => d.owner == null ? 2 : 13;   // the side strip carries the owner's shape
+    const mixOf = d => { const m = {}; d.troops.forEach(q => { m[q.unit] = (m[q.unit] || 0) + 1; }); return Object.keys(m).sort((a, b) => m[b] - m[a]).map(u => [u, m[u]]); };
+    function dims(d, L) { const n = d.troops.length, E = side(d); if (!n) return L ? [22, 20] : [15, 14]; if (L === 3) { const c = n <= 3 ? n : n === 4 ? 2 : 3; return [E + c * 23 + 5, Math.ceil(n / c) * 25 + 5]; }
+      if (L >= 2) { const m = mixOf(d).length, room = L > 2 ? 3 : 2; return [E + Math.min(m, room) * 21 + 4 + (m > room ? 7 : 0), 29]; } return L === 1 ? [E + 24, 19] : [17, 16]; }
+    const hitBox = (a, b, pad) => a[0] < b[2] + pad && b[0] < a[2] + pad && a[1] < b[3] + pad && b[1] < a[3] + pad;
+    const rect = (x, y, w, h) => [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+    /* decides the size of every block, then where stars and names go, so that nothing covers anything else */
+    function layout() {
+      const k = drawn.k, live = T.filter(t => data[t.id]); if (!live.length) return; const at = t => rect(t.cx * k, t.cy * k + 1.5, size[t.id][0], size[t.id][1] + 3);
+      live.forEach(t => { const d = nn[t.id] * k; level[t.id] = d >= 66 ? 3 : d >= 48 ? 2.5 : d >= 38 ? 2 : d >= 26 ? 1 : 0; size[t.id] = dims(data[t.id], level[t.id]); });
+      for (let g = 0, again = true; again && g < 8; g++) { again = false; for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) { const a = live[i], b = live[j]; if (Math.abs(a.cx - b.cx) * k > 100 || Math.abs(a.cy - b.cy) * k > 70 || !hitBox(at(a), at(b), 2)) continue;
+        const big = level[a.id] > level[b.id] || (level[a.id] === level[b.id] && size[a.id][0] >= size[b.id][0]) ? a : b, q = level[big.id] > 0 ? big : big === a ? b : a; if (level[q.id] <= 0) continue; level[q.id] = LEVELS[LEVELS.indexOf(level[q.id]) + 1]; size[q.id] = dims(data[q.id], level[q.id]); again = true; } }
+      const taken = live.map(at); live.forEach(t => { drawBadge(t, level[t.id]); place(badge[t.id], t.cx, t.cy); });
+      Object.keys(cap).forEach(id => { const t = by[id], [w, h] = size[id] || [22, 20], s = level[id] ? 1 : .76, r = 30 * s, spots = [[t.cx * k + w / 2 + 3, t.cy * k - h / 2 - 2], [t.cx * k - w / 2 - 3, t.cy * k - h / 2 - 2], [t.cx * k + w / 2 + 3, t.cy * k + h / 2 + 2]];
+        if (t.cityAt && level[id]) spots.unshift([t.cityAt[0] * k, t.cityAt[1] * k]); const own = at(t), free = spots.find((p, i) => { const b = rect(p[0], p[1], r, r); return !taken.some(q => hitBox(b, q, 0) && !(q[0] === own[0] && q[1] === own[1] && !(t.cityAt && level[id] && i === 0))); }) || spots[t.cityAt && level[id] ? 1 : 0];
+        taken.push(rect(free[0], free[1], r, r)); cap[id].setAttribute('transform', `translate(${free[0] / k} ${free[1] / k}) scale(${s / k})`); });
+      const first = t => (data[t.id].mine ? 4 : 0) + (t.capital ? 2 : 0) + Math.min(1, box[t.id].width / 1e4);
+      live.slice().sort((a, b) => first(b) - first(a)).forEach(t => { const w = wide[t.id], h = size[t.id][1], y = t.cy * k, spot = [y + h / 2 + 12.5, y - h / 2 - 9].find(c => { const b = rect(t.cx * k, c, w, 14); return !taken.some(q => hitBox(b, q, 1)); }), n = label[t.id];
+        const show2 = spot != null && box[t.id].width * k > w * .62; n.style.display = show2 ? '' : 'none'; if (show2) { taken.push(rect(t.cx * k, spot, w, 14)); place(n, t.cx, t.cy); n.setAttribute('y', (spot - y + 4.5).toFixed(1)); } });
+      if (chipsNow) chips(chipsNow);
+    }
+    const ic = (id, x, y, s, cls) => `<g transform="translate(${x} ${y}) scale(${s / 24})" class="${cls || ''}">${Icons.paths(id)}</g>`;
+    function drawBadge(t, L) {
+      const g = badge[t.id], d = data[t.id], tr = d.troops, n = tr.length, [w, h] = size[t.id], E = side(d), key = JSON.stringify([L, d]); if (g._key === key) return; g._key = key; let body = '';
+      if (n && L === 3) { const cols = n <= 3 ? n : n === 4 ? 2 : 3; tr.forEach((q, i) => { const x = E + 3 + (i % cols) * 23, y = 4 + Math.floor(i / cols) * 25; body += ic(q.unit, x, y, 20, q.acted ? 'spent' : ''); if (q.hp < q.max) for (let j = 0; j < q.max; j++) { const bw = (20 - (q.max - 1) * 2) / q.max; body += `<rect x="${x + j * (bw + 2)}" y="${y + 20.5}" width="${bw}" height="2.5" class="${j < q.hp ? 'hpon' : 'hpoff'}"/>`; } }); }
+      else if (n && L >= 2) { const m = mixOf(d), room = L > 2 ? 3 : 2; m.slice(0, room).forEach(([u, k], i) => { const x = E + 2 + i * 21; body += ic(u, x + .5, 3, 18); const x0 = x + 9.5 - (k * 3.6 - 1) / 2; for (let j = 0; j < k; j++) body += `<rect class="hpon" x="${x0 + j * 3.6}" y="23" width="2.6" height="3"/>`; }); if (m.length > room) body += `<text class="more" x="${w - 5}" y="16">+</text>`; }
+      else if (n && L) body = ic(mixOf(d)[0][0], E - .5, 2, 15) + `<text class="num" x="${E + 18}" y="14.5">${n}</text>`; else if (n) body = `<text class="num" x="8.5" y="12.7">${n}</text>`;
+      const e = !n ? (L ? 12 : 8) : L === 1 ? 8 : 9, ex = !n ? (w - e) / 2 : L === 1 ? 1.5 : 2, strip = n && L && d.owner != null ? `<path class="strip" d="M2.5 0H${L === 1 ? 11 : 12}V${h}H2.5A2.5 2.5 0 0 1 0 ${h - 2.5}V2.5A2.5 2.5 0 0 1 2.5 0z"/>` : '';
+      g.innerHTML = `<g transform="translate(${-w / 2} ${-h / 2})"><rect class="foot" y="3" width="${w}" height="${h}" rx="2.5"/><rect class="plate" width="${w}" height="${h}" rx="2.5"/>${strip}${n && !L || d.owner == null ? '' : `<g class="${n ? 'emb' : 'emb solo'}" transform="translate(${ex} ${(h - e) / 2}) scale(${e / 24})">${Icons.emblem(d.owner)}</g>`}${body}</g><rect class="hit" x="${-Math.max(44, w) / 2}" y="${-Math.max(44, h) / 2}" width="${Math.max(44, w)}" height="${Math.max(44, h)}"/>`;
+      g.classList.toggle('nobody', d.owner == null); g.style.cssText = d.vars; g.classList.toggle('grab', !!d.grab);
+    }
+    function update(fn) {
+      T.forEach(t => { const d = fn(t.id), key = JSON.stringify(d), g = land[t.id]; if (g._key === key) return; g._key = key; data[t.id] = d; g.style.cssText = `--fill:${d.fill};--own:${d.color}`; g.querySelector('.band').style.strokeDasharray = d.owner == null ? '0 99' : DASH[d.owner % DASH.length] || 'none'; g.setAttribute('aria-label', d.say); });
+      if (drawn.k) layout();
+    }
+
+    /* ----- orders in white pencil: one arrow at a time, never a tangle ----- */
+    let targets = {}, chipsNow = null, arrowNow = null;
+    function select(id, tg) {
+      targets = tg || {}; const aim = Object.keys(targets).length > 0; T.forEach(t => { const c = land[t.id].classList; c.toggle('picked', t.id === id); c.toggle('target', !!targets[t.id]); c.toggle('dim', aim && t.id !== id && !targets[t.id]); });
+      if (id && land[id]) land[id].parentNode.appendChild(land[id]); chipsNow = null; gC.innerHTML = ''; gN.querySelectorAll('.off').forEach(n => n.classList.remove('off'));
+    }
+    function chips(items) {      // [{id, text, kind, say}] a button in place of the name of each place the chosen army can go
+      chipsNow = items; gN.querySelectorAll('.off').forEach(n => n.classList.remove('off'));
+      gC.innerHTML = items.map(c => { const tight = level[c.id] < 2.5 || nn[c.id] * drawn.k < 74, war = c.kind === 'attack', icon = !tight || !war, text = !tight || war, w = tight ? (war ? 18 + c.text.length * 8.6 : 40) : Math.max(54, 34 + c.text.length * 8.6), y = size[c.id][1] / 2 + (tight ? 10 : 13), hw = Math.max(46, w + 8); label[c.id].classList.add('off');
+        return `<g class="chip ${c.kind}" data-c="${c.id}" role="button" tabindex="0" aria-label="${esc(c.say)}"><rect class="hit" x="${-hw / 2}" y="${y - 14}" width="${hw}" height="46"/><rect class="pill" x="${-w / 2}" y="${y - 7}" width="${w}" height="27" rx="13.5"/>${icon ? `<g transform="translate(${text ? -w / 2 + 8 : -7} ${y - .5}) scale(${14 / 24})">${Icons.paths(c.kind)}</g>` : ''}${text ? `<text x="${icon ? 9 : 0}" y="${y + 11.5}">${esc(c.text)}</text>` : ''}</g>`; }).join('');
+      gC.querySelectorAll('.chip').forEach(c => place(c, by[c.dataset.c].cx, by[c.dataset.c].cy));
+    }
+    function arrow(x1, y1, x2, y2, color) {   // map coordinates, drawn in screen pixels
+      arrowNow = [x1, y1, x2, y2, color]; [x1, x2] = [x1, x2].map(q => q * v.k + v.x); [y1, y2] = [y1, y2].map(q => q * v.k + v.y);
+      const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1; if (L < 14) { overlay.innerHTML = ''; return; } const bend = Math.min(L * .1, 26), ax0 = (x1 + x2) / 2 - dy / L * bend, ay0 = (y1 + y2) / 2 + dx / L * bend, ex = x2 - ax0, ey = y2 - ay0, l2 = Math.hypot(ex, ey) || 1, ax = ex / l2, ay = ey / l2, h = 17, f = q => q.toFixed(1);
+      const d = `M${f(x1)} ${f(y1)}Q${f(ax0)} ${f(ay0)} ${f(x2 - ax * h * .6)} ${f(y2 - ay * h * .6)}`, head = `M${f(x2)} ${f(y2)}L${f(x2 - ax * h - ay * h * .62)} ${f(y2 - ay * h + ax * h * .62)}L${f(x2 - ax * h + ay * h * .62)} ${f(y2 - ay * h - ax * h * .62)}Z`;
+      overlay.innerHTML = `<g style="--ac:${color || '#fff'}"><path class="a-case" d="${d}" stroke-width="11"/><path class="a-case hd" d="${head}" stroke-width="5"/><path class="a-line" d="${d}" stroke-width="6.5"/><path class="a-head" d="${head}"/></g>`;
+    }
+    const clearArrow = () => { arrowNow = null; overlay.innerHTML = ''; };
+    const over2 = (p, q) => Math.abs(p.cx - q.cx) > W * .6;   // across the edge of the world: a short arrow that points off the map
+    const ends = (p, q) => over2(p, q) ? [p.cx, p.cy, p.cx < q.cx ? -W * .04 : W * 1.04, p.cy] : [p.cx, p.cy, q.cx, q.cy];
+    async function showOrder(from, to, color, ms) { const a = by[from], b = by[to]; if (!a || !b) return; const [x1, y1, x2, y2] = ends(a, b); if (!calm()) for (let i = 2; i <= 12; i++) { arrow(x1, y1, x1 + (x2 - x1) * i / 12, y1 + (y2 - y1) * i / 12, color); await wait(14); } else arrow(x1, y1, x2, y2, color); await wait(ms || 220); clearArrow(); }
+
+    /* ----- fingers: pan on the land, pinch anywhere, push a block to give an order ----- */
+    const pt = new Map(); let mode = null, from = null, start = null, vel = [0, 0], lastT = 0, over = null, pan = 0, pinch = null; const aimBox = el('aim'); host.appendChild(aimBox);
+    const toMap = (x, y) => [(x - v.x) / v.k, (y - v.y) / v.k], local = e => { const r = host.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const landAt = (x, y) => { const r = host.getBoundingClientRect(); for (const q of document.elementsFromPoint(x + r.left, y + r.top)) { const g = q.closest && q.closest('.land'); if (g) return g.dataset.t; } return null; };
+    const near = (x, y, max, ok) => { let best = null, bd = max; T.forEach(t => { if (ok && !ok(t.id)) return; const d = Math.hypot(t.cx * v.k + v.x - x, t.cy * v.k + v.y - y); if (d < bd) { bd = d; best = t.id; } }); return best; };
+    function aimAt(x, y) {
+      const inside = landAt(x, y); let id = inside && targets[inside] ? inside : near(x, y, 34, q => !!targets[q]); if (id === from) id = null;
+      const m = toMap(x, y), a = by[from], b = id && by[id]; b ? arrow(...(over2(a, b) ? [a.cx, a.cy, m[0], m[1]] : [a.cx, a.cy, b.cx, b.cy])) : arrow(a.cx, a.cy, m[0], m[1]);
+      if (id !== over || !aimBox.innerHTML) { if (over && land[over]) land[over].classList.remove('hot'); over = id; if (id) land[id].classList.add('hot'); const r = o.describe(from, id); aimBox.innerHTML = r.html; aimBox.className = 'aim on ' + r.kind; }
+      const bw = aimBox.offsetWidth, bh = aimBox.offsetHeight; aimBox.style.transform = `translate(${Math.max(8, Math.min(vw - bw - 8, x - bw / 2))}px,${Math.max(inset.top + 4, y - bh - 46)}px)`;
+    }
+    function edgePan() { if (mode !== 'aim') return; const p = [...pt.values()][0]; if (p) { const m = 40, dx = p[0] < m ? 7 : p[0] > vw - m ? -7 : 0, dy = p[1] < inset.top + m ? 7 : p[1] > vh - inset.bottom - m ? -7 : 0; if (dx || dy) { v.x += dx; v.y += dy; follow(); aimAt(p[0], p[1]); } } pan = requestAnimationFrame(edgePan); }
+    function endAim(run2) { cancelAnimationFrame(pan); const f = from, t = over; if (over && land[over]) land[over].classList.remove('hot'); over = null; from = null; aimBox.className = 'aim'; aimBox.innerHTML = ''; clearArrow(); rest2(); o.onAimEnd(); if (run2 && t) o.onOrder(f, t); }
+    svg.addEventListener('pointerdown', e => {
+      cancelAnimationFrame(anim); const p = local(e); pt.set(e.pointerId, p); try { svg.setPointerCapture(e.pointerId); } catch (x) { /* synthetic pointers */ }
+      if (pt.size === 2) { if (mode === 'aim') endAim(false); const [a, b] = [...pt.values()]; mode = 'pinch'; kept = null; pinch = { d: Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), k: v.k, m: toMap((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) }; return; }
+      start = { p, chip: e.target.closest && e.target.closest('.chip') }; vel = [0, 0]; lastT = e.timeStamp; mode = 'tap';
+      const id = near(p[0], p[1], 27, q => o.canOrder(q)); from = !start.chip && id && near(p[0], p[1], 27) === id ? id : null;
+    });
+    svg.addEventListener('pointermove', e => {
+      if (!pt.has(e.pointerId)) return; const p = local(e), q = pt.get(e.pointerId); pt.set(e.pointerId, p);
+      if (mode === 'pinch' && pt.size >= 2) { const [a, b] = [...pt.values()], k = Math.max(kMin, Math.min(kMax, pinch.k * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d)); v.k = k; v.x = (a[0] + b[0]) / 2 - pinch.m[0] * k; v.y = (a[1] + b[1]) / 2 - pinch.m[1] * k; return follow(); }
+      if (mode === 'tap' && Math.hypot(p[0] - start.p[0], p[1] - start.p[1]) > 9) { if (from) { mode = 'aim'; o.onAim(from); pan = requestAnimationFrame(edgePan); } else { mode = 'pan'; kept = null; } }
+      if (mode === 'aim') return aimAt(p[0], p[1]);
+      if (mode === 'pan') { v.x += p[0] - q[0]; v.y += p[1] - q[1]; const dt = Math.max(8, e.timeStamp - lastT); vel = [(p[0] - q[0]) / dt, (p[1] - q[1]) / dt]; lastT = e.timeStamp; follow(); }
+    });
+    const up = e => {
+      if (!pt.has(e.pointerId)) return; pt.delete(e.pointerId); const m = mode;
+      if (m === 'pinch') { mode = pt.size ? 'pan' : null; return rest2(); }
+      if (m === 'aim') { mode = null; return endAim(e.type === 'pointerup'); }
+      mode = null; from = null;
+      if (m === 'pan') { let [a, b] = vel.map(q => q * 16); if (calm() || Math.hypot(a, b) < 2.4) return rest2(); const coastOn = () => { a *= .9; b *= .9; v.x += a; v.y += b; follow(); if (Math.hypot(a, b) > .5) anim = requestAnimationFrame(coastOn); else rest2(); }; anim = requestAnimationFrame(coastOn); return; }
+      if (m === 'tap' && e.type === 'pointerup') { rest2(); const [x, y] = start.p; if (start.chip) o.onChip(start.chip.dataset.c); else o.onTap(near(x, y, 24) || landAt(x, y) || near(x, y, 34)); }
+    };
+    svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+    let idle = 0; svg.addEventListener('wheel', e => { e.preventDefault(); const p = local(e), m = toMap(p[0], p[1]); v.k = Math.max(kMin, Math.min(kMax, v.k * Math.exp(-e.deltaY * .0015))); v.x = p[0] - m[0] * v.k; v.y = p[1] - m[1] * v.k; follow(); clearTimeout(idle); idle = setTimeout(rest2, 160); }, { passive: false });
+    svg.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const c = e.target.closest('.chip'), g = e.target.closest('.land'); if (c) o.onChip(c.dataset.c); else if (g) o.onTap(g.dataset.t); e.preventDefault(); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measureNames(); if (drawn.k) layout(); });
+
+    return { svg, update, select, chips, fitAll, showOrder, clearArrow, show, settle, view: v, tall, zoomed: () => v.k > fitK() * 1.12,
+      setInset(i) { inset = i; measure(); clampTo(v); commit(); }, home(ids) { show(ids, 0); }, link(a, b) { arrow(...ends(by[a], by[b])); },
+      /* a tall map fits a phone whole, so it opens whole; a wide one opens on the player's own land */
+      open(ids) { if (tall) { const k = fitK(); Object.assign(v, clampTo({ k, x: (vw - W * k) / 2, y: inset.top + (vh - inset.top - inset.bottom - H * k) / 2 })); commit(); said(); } else show(ids, 0); },
+      screen: id => [by[id].cx * v.k + v.x, by[id].cy * v.k + v.y] };
+  }
+
+  /* ================================================================== BARS */
+  function topBar(book) {
+    const s = book.state, cur = READ.current(s), P = READ.players(s), R = READ.res(s, book.me), inc = book.income ? book.income(book.me) : null, lim = book.rules.turnLimit;
+    const caps = p => book.map.territories.filter(t => t.capital && book.land(t.id).owner === p).length;
+    return `<div class="who" style="${book.vars(cur)}"><div class="now">${Icons.emblemSvg(cur, 18)}<b>${cur === book.me ? 'Your turn' : esc(P[cur].name) + '’s turn'}</b></div>
+      <div class="rnd">Round ${READ.round(s)}${lim ? ' of ' + lim : ''}${book.online ? '<span class="clk"></span>' : ''}</div></div>
+      <div class="race" aria-label="Capitals held">${P.map((p, i) => `<span class="pl${i === cur ? ' cur' : ''}${p.out || p.alive === false ? ' out' : ''}" style="${book.vars(i)}" aria-label="${esc(book.name(i))}: ${count(caps(i), 'capital')}">${Icons.emblemSvg(i, 14)}<b>${caps(i)}</b></span>`).join('')}
+      <span class="goal">${Icons.svg('capital', { size: 16 })}${'Take all ' + book.map.territories.filter(t => t.capital).length + ' capitals'}</span></div>
+      <button class="bank" data-do="trade" aria-label="Your resources: ${esc(words(R) || 'nothing')}. Open trading.">${RES.map(r => `<span>${Icons.svg(r, { size: 20 })}<b>${R[r] || 0}</b>${inc && inc[r] ? `<i class="${inc[r] < 0 ? 'less' : ''}">${inc[r] > 0 ? '+' : '−'}${Math.abs(inc[r])}</i>` : ''}</span>`).join('')}</button>`;
+  }
+  function bottomBar(book, o) {
+    const mine = book.mine(), can = mine && book.legal && book.legal.buy, n = o.ready;
+    const ph = book.state.phase, at = !mine ? -1 : ph === 'fortify' ? 2 : ph === 'war' ? 1 : 0, names = ['Build and move', 'Attack', 'Fortify'];
+    const hint = book.over ? 'The match is over.' : !mine ? `${esc(book.name(READ.current(book.state)))} is playing.` : at === 0 ? (o.attacks ? 'Buy and move in any order. Then drag an army onto an enemy to attack.' : 'Buy troops, and move your army to the edge of your land. You attack from there.') : at === 1 ? (o.attacks ? 'Your armies can attack again and again. Press Fortify when you are done.' : 'No more attacks possible. Press Fortify.') : 'Move troops up to 2 lands to guard what you took. Each moves once.';
+    const main = at === 1 ? ['tofortify', 'Fortify', 'Stop attacking'] : ['end', 'End turn', at === 0 ? 'Without attacking' : n ? count(n, 'troop') + ' can move' : 'All done'];
+    return `<div class="steps"><ol>${names.map((q, i) => `<li class="${i === at ? 'on' : i < at ? 'done' : ''}"${i === at ? ' aria-current="step"' : ''}><b>${i + 1}</b>${q}</li>`).join('')}</ol><p>${hint}</p></div>
+      <button data-do="guide">${Icons.svg('guide', { size: 22 })}<span>Troops</span></button>
+      <button data-do="zoom">${Icons.svg('map', { size: 22 })}<span>${o.zoomed ? 'Whole map' : 'Zoom in'}</span></button>
+      <button data-do="buy" ${can && !book.buyClosed ? '' : 'disabled'}>${Icons.svg('buy', { size: 22 })}<span>Buy</span></button>
+      ${book.over ? `<button class="end" data-do="over" style="${book.vars(book.state.winner)}"><b>Match over</b><span>${book.state.winner === book.me ? 'You won' : esc(book.name(book.state.winner)) + ' won'}</span></button>` : `<button class="end" ${book.online && !mine ? 'disabled' : ''} data-do="${mine ? main[0] : 'hurry'}" style="${book.vars(READ.current(book.state))}"><b>${mine ? main[1] : book.online ? 'Wait' : 'Skip ahead'}</b><span>${mine ? main[2] : esc(book.name(READ.current(book.state))) + ' is playing'}</span></button>`}`;
+  }
+
+  /* ================================================================== SHEETS (each returns html) */
+  function terrainNote(book, terrain) { const n = ((book.troops.terrain || {})[terrain] || {}).note; return n ? `<p class="gnote">${esc(n)}</p>` : ''; }
+  const terrainName = (book, k) => { const n = ((book.troops.terrain || {})[k] || {}).name; return n && n !== k ? n : k === 'open' ? 'Open ground' : k.charAt(0).toUpperCase() + k.slice(1); };
+  function troopCard(book, t, owner, o) {
+    o = o || {}; const u = book.unit(t.unit);
+    const tag = o.btn ? 'button' : 'div';
+    return `<${tag} class="tc ${o.cls || ''}" ${o.btn ? `data-do="${o.btn}" data-id="${esc(t.id)}" aria-pressed="${!!o.on}"` : ''}>
+      <span class="face">${block(book, t.unit, owner, o.size || 46)}${chevron(book, t)}${o.mark || ''}</span><span class="nm">${esc(u.name)}</span>${pips(t.hp, u.hp)}${o.note ? `<span class="nt ${o.noteCls || ''}">${o.note}</span>` : ''}</${tag}>`;
+  }
+  function continentLine(book, t) {
+    const c = book.map.continents.find(q => q.id === t.continent); if (!c) return ''; const all = book.map.territories.filter(q => q.continent === c.id), own = all.filter(q => book.land(q.id).owner === book.me).length;
+    return `<span>${own === all.length ? `All of <b>${esc(c.name)}</b> is yours` : `<b>${esc(c.name)}</b>, you hold ${own} of ${all.length}`}</span><span class="inc">${own === all.length ? 'Extra' : 'All gives'} ${resLine(c.bonus, '', 16)}</span>`;
+  }
+
+  function territorySheet(book, id, ui) {
+    const t = book.lands[id], L = book.land(id), mine = L.owner === book.me, ready = book.ready(id), tg = book.targets(id);
+    const sel = ui.troop && L.troops.find(q => String(q.id) === ui.troop);
+    const cards = L.troops.map(q => troopCard(book, q, L.owner, { btn: 'troop', on: sel === q, cls: (sel === q ? 'on ' : '') + (mine && q.acted ? 'spent' : ''), size: 40, note: mine && q.acted ? 'Done' : '', mark: q.dry ? Icons.svg('cutoff', { size: 16, title: 'No oil, can only defend', cls: 'mk' }) : q.hp < book.unit(q.unit).hp ? Icons.svg('damaged', { size: 16, title: 'Damaged', cls: 'mk' }) : q.dug ? Icons.svg('dugin', { size: 16, title: 'Dug in', cls: 'mk' }) : '' })).join('');
+    const empty = Math.max(0, book.stack - L.troops.length);
+    const u = sel && book.unit(sel.unit);
+    const detail = sel ? `<div class="detail"><p><b>${esc(u.name)}</b> <span class="rn">${esc(book.rankName(sel.xp))}, health ${sel.hp} of ${u.hp}</span></p>${points(u, book)}</div>` : '';
+    let go = '';
+    const btn = (from, to, kind, big, small, off) => `<button class="go ${kind}" data-do="${kind === 'attack' ? 'order' : kind === 'strike' ? 'strike' : 'moveall'}" data-from="${from}" data-to="${to}" ${off ? 'disabled' : ''} style="${book.vars(kind === 'move' ? book.me : book.land(to).owner)}">${big}<span>${small}</span></button>`;
+    const guns = (from, to) => { const c = book.crew(from, to, 'strike'); return count(c.length, 'gun'); };
+    if (mine && Object.keys(tg).length) {
+      const to = k => Object.keys(tg).filter(x => tg[x][k]), sec = (title, list) => list.length ? `<h3>${title}</h3><div class="gos">${list.join('')}</div>` : '';
+      go = sec('Attack', to('attack').map(x => [x, ui.odds(id, x, book.crew(id, x, 'attack'))]).sort((a, b) => b[1] - a[1]).map(([x, v]) => btn(id, x, 'attack', `<b>${pct(v)}</b>`, esc(book.lands[x].name))))
+        + sec('Bombard from here', to('strike').map(x => btn(id, x, 'strike', Icons.svg('strike', { size: 18 }), `${esc(book.lands[x].name)}, ${guns(id, x)}`)))
+        + sec('Move everyone to', to('move').map(x => { const full = !book.crew(id, x, 'move').length; return btn(id, x, 'move', Icons.svg('move', { size: 18 }), esc(book.lands[x].name) + (full ? ', full' : ''), full); }));
+    } else if (!mine && book.mine()) {
+      const src = book.map.territories.filter(q => (book.targets(q.id)[id] || {}).attack), far = book.map.territories.filter(q => (book.targets(q.id)[id] || {}).strike);
+      const shells = far.length ? `<h3>Bombard it from</h3><div class="gos">${far.map(q => btn(q.id, id, 'strike', Icons.svg('strike', { size: 18 }), `${esc(q.name)}, ${guns(q.id, id)}`)).join('')}</div>` : '';
+      go = src.length ? `<h3>Attack from</h3><div class="gos">${src.map(q => { const crew = book.crew(q.id, id, 'attack'); return `<button class="go attack" data-do="order" data-from="${q.id}" data-to="${id}" style="${book.vars(book.me)}"><b>${pct(ui.odds(q.id, id, crew))}</b><span>${esc(q.name)}, ${count(crew.length, 'troop')}</span></button>`; }).join('')}</div>` + shells : shells || `<p class="quiet">${book.state.phase === 'fortify' ? 'You have finished attacking this turn.' : 'None of your troops can reach it now.'}</p>`;
+    }
+    const buyable = mine && book.mine() && !book.buyClosed && ui.places().includes(id) && book.free(id) > 0;
+    return tab(book, L.owner, t.name, (t.capital ? Icons.svg('capital', { size: 20, title: 'Capital' + (t.city ? ': ' + t.city : ''), cls: 'capm' }) : '') + `<small>${t.capital && t.founder != null ? (t.founder === book.me ? 'Your home capital' : 'Capital of ' + esc(book.name(t.founder))) + (L.owner !== t.founder ? ', held by ' + esc(L.owner === book.me ? 'you' : book.name(L.owner)) : '') : L.owner == null ? 'No owner' : mine ? 'Yours' : esc(book.name(L.owner))}</small>`) +
+      `<div class="body"><div class="facts"><div class="ter">${Icons.svg(t.terrain, { size: 26 })}<div><div class="tl"><b>${esc(terrainName(book, t.terrain))}</b><span class="inc">Pays ${resLine(t.capital ? RES.reduce((o, q) => (o[q] = (t.income[q] || 0) + ((book.rules.capitalIncome || {})[q] || 0), o), {}) : t.income) || 'nothing'}</span></div>${t.capital ? '<p class="gnote">Capital: pays 1 of everything each turn.</p>' : terrainNote(book, t.terrain)}</div></div>
+      <p class="tl cont">${continentLine(book, t)}</p></div>
+      <div class="cards">${cards}${mine ? (buyable && empty ? `<button class="tc slot buy" data-do="buyat" data-id="${id}"><span class="face">${Icons.svg('plus', { size: 22 })}</span><span class="nm">Buy here</span><span class="nt">${count(empty, 'free slot')}</span></button>` : empty ? `<div class="tc slot"><span class="face"></span><span class="nm">${count(empty, 'free slot')}</span></div>` : '') : !L.troops.length ? '<p class="quiet wide">Nobody is guarding it. A troop that can hold land may walk in.</p>' : ''}</div>${detail}${go}</div>`;
+  }
+
+  function buySheet(book, ui) {
+    const at = ui.at, R = READ.res(book.state, book.me), spent = ui.spent(), here = ui.basket.filter(b => b.at === at), places = ui.places(), room = at ? book.free(at) - here.length : 0;
+    const left = r => (R[r] || 0) - (spent[r] || 0);
+    const rows = book.troops.units.map(u => {
+      const n = here.filter(b => b.unit === u.id).length, lack = book.cost(u.id).filter(c => left(c[0]) < c[1]); const ok = !lack.length && room > 0 && ((book.legal && book.legal.buy) || []).some(b => b.unit === u.id && b.territories.includes(at));
+      const spot = ((book.legal && book.legal.buy) || []).find(b => b.unit === u.id), here2 = !spot || spot.territories.includes(at); const why = !here2 ? 'Cannot be built here' : room > 0 && lack.length ? 'Needs ' + list(lack.map(c => (c[1] - left(c[0])) + ' more ' + c[0])) : '';
+      return `<li class="${n ? 'in' : ''}"><div class="top">${block(book, u.id, book.me, 48)}<div class="id"><b>${esc(u.name)}</b><span class="cost">${resLine(u.cost)}</span></div>
+        <div class="step"><button data-do="less" data-id="${esc(u.id)}" aria-label="One ${esc(u.name)} fewer" ${n ? '' : 'disabled'}>${Icons.svg('minus', { size: 18 })}</button><output>${n}</output><button data-do="more" data-id="${esc(u.id)}" aria-label="One ${esc(u.name)} more" ${ok ? '' : 'disabled'}>${Icons.svg('plus', { size: 18 })}</button></div></div>
+        ${points(u, book)}${why ? `<p class="why">${esc(why)}</p>` : ''}</li>`;
+    }).join('');
+    const N = ui.basket.length;
+    return tab(book, book.me, 'Buy troops') + `<div class="places" role="group" aria-label="Where the troops appear">${places.map(p => `<button data-do="at" data-id="${p}" class="${p === at ? 'on' : ''}" aria-pressed="${p === at}"><b>${esc(book.lands[p].name)}</b><span>${count(book.free(p) - ui.basket.filter(b => b.at === p).length, 'free slot')}</span></button>`).join('') || '<p class="quiet">You have nowhere to build this turn.</p>'}</div>
+      <ul class="body shop">${rows}</ul><footer class="foot"><div class="left"><span>Left after buying</span><div>${RES.map(r => `<span class="res">${Icons.svg(r, { size: 18, title: RES_NAME[r] })}<b>${left(r)}</b></span>`).join('')}</div></div><button class="btn" data-do="paybuy" ${N ? '' : 'disabled'}>${N ? 'Buy ' + count(N, 'troop') : 'Pick troops'}</button></footer>`;
+  }
+
+  function orderSheet(book, ui) {
+    const { from, to, kind } = ui.order, A = book.land(from), D = book.land(to), t = book.lands[to]; const move = book.targets(from)[to][kind], all = move.units, most = book.most(from, to, kind), picked = A.troops.filter(q => ui.picked.has(q.id)), war = kind !== 'move';
+    const chance = war && picked.length ? ui.odds(from, to, picked.map(q => q.id), kind) : 0; const n = picked.length; const canHold = picked.some(q => book.unit(q.unit).capture !== false);
+    const hint = q => { if (!war || !D.troops.length) return {}; const u = book.unit(q.unit), a = D.troops.reduce((n, d) => n + ((u.strong || []).includes(d.unit) ? 1 : 0) - ((u.weak || []).includes(d.unit) ? 1 : 0), 0); return a > 0 ? { note: 'Strong here', noteCls: 'good' } : a < 0 ? { note: 'Weak here', noteCls: 'bad' } : {}; };
+    const burn = war ? picked.reduce((n, q) => n + ((book.unit(q.unit).upkeep || {}).oil || 0), 0) : 0;
+    const cards = A.troops.filter(q => all.includes(q.id)).map(q => { const on = ui.picked.has(q.id); return troopCard(book, q, book.me, Object.assign({ btn: 'pick', on, cls: on ? 'on' : 'off', size: 42, mark: on ? Icons.svg('check', { size: 16, cls: 'mk' }) : '' }, on ? hint(q) : { note: 'Stays' })); }).join('');
+    const stay = A.troops.length - n;
+    const word = !n ? 'Pick at least one troop' : !canHold ? 'These troops cannot take land' : chance === FREE ? 'Nobody is there to stop you' : chance >= .85 ? 'Very likely to win' : chance >= .6 ? 'Likely to win' : chance >= .4 ? 'Could go either way' : chance >= .15 ? 'Likely to lose' : 'Very likely to lose';
+    return tab(book, D.owner == null && war ? null : D.owner, (war ? 'Attack ' : 'Move to ') + t.name) + `<div class="body">` +
+      (war ? `<div class="foe"><div class="mini" style="${book.vars(D.owner)}">${D.troops.map(d => `<span class="m">${block(book, d.unit, D.owner, 38)}${pips(d.hp, book.unit(d.unit).hp)}${chevron(book, d, 13)}</span>`).join('') || '<p class="quiet">Nobody is guarding it.</p>'}</div><div class="ter">${Icons.svg(t.terrain, { size: 24 })}<div><b>${esc(terrainName(book, t.terrain))}</b>${terrainNote(book, t.terrain)}</div></div></div>
+        <div class="front" role="img" aria-label="Win chance ${pct(chance)}" style="--w:${Math.max(4, Math.min(chance === 1.5 ? 100 : 96, chance * 100))}%;${book.vars(book.me)};--dc:${book.color(D.owner)}"><i></i><b>${n ? pct(chance) : '–'}</b></div><p class="odd">${n && chance !== FREE ? '<b>Win chance</b> ' : ''}${word}</p>` : `<p class="quiet">${esc(t.name)} has ${count(book.free(to), 'free slot')}.</p>`) +
+      `<div class="hd"><h3>From ${esc(book.lands[from].name)}</h3><button class="txt" data-do="pickall">${n >= most ? 'Pick none' : 'Pick all'}</button></div><div class="cards">${cards}</div></div>
+      <footer class="foot"><div class="left"><span>${stay ? count(stay, 'troop stays', 'troops stay') + ' behind' : 'Nobody stays behind'}${most < all.length && n >= most ? '. Tap another to swap.' : ''}${burn ? `<br>Burns ${burn} oil` : ''}</span></div><button class="btn" data-do="send" ${n && (!war || canHold || !D.troops.length) ? '' : 'disabled'}>${war ? 'Attack' : 'Move'}${n ? ' with ' + n : ''}</button></footer>`;
+  }
+
+  function tradeSheet(book, ui) {
+    const R = READ.res(book.state, book.me), k = (book.rules.bank || {}).give || 3, g = (book.rules.bank || {}).get || 1; const ok = book.mine() && book.legal && book.legal.trade !== false && ui.give && ui.get && ui.give !== ui.get && R[ui.give] >= k;
+    const row = (key, title, dis) => `<h3>${title}</h3><div class="four">${RES.map(r => `<button data-do="${key}" data-id="${r}" class="${ui[key] === r ? 'on' : ''}" aria-pressed="${ui[key] === r}" ${dis(r) ? 'disabled' : ''}>${Icons.svg(r, { size: 26 })}<b>${RES_NAME[r]}</b><span>${key === 'give' ? 'You have ' + (R[r] || 0) : 'Get ' + g}</span></button>`).join('')}</div>`;
+    return tab(book, book.me, 'Trade') + `<div class="body">${row('give', 'Give ' + k, r => (R[r] || 0) < k)}${row('get', 'For ' + g, r => r === ui.give)}</div><footer class="foot"><div class="left"><span>Trade as often as you like on your turn.</span></div><button class="btn" data-do="paytrade" ${ok ? '' : 'disabled'}>${ok ? `Trade ${k} ${ui.give} for ${g} ${ui.get}` : 'Pick two'}</button></footer>`;
+  }
+
+  function guideScreen(book, ui) {
+    return `<header class="tab" style="${book.vars(book.me)}"><h2><span>Your six troops</span></h2><button class="x" data-do="close" aria-label="Close">${Icons.svg('close', { size: 20 })}</button></header>
+      <div class="body six"><p class="rule"><b>Every die:</b> 4 or more is a hit. <span class="good">Strong: 3 or more.</span> <span class="bad">Weak: only 5 or more.</span></p>${book.troops.units.map(u => `<article>${block(book, u.id, book.me, 60)}<div><h3>${esc(u.name)}</h3><div class="cost">${resLine(u.cost)}<span class="hpz">${pips(u.hp, u.hp)}</span></div>${points(u, book)}</div></article>`).join('')}</div>${ui.extra || ''}`;
+  }
+
+  /* ================================================================== BATTLE REPLAY
+     info = {from, to, terrain, atkOwner, defOwner, attackers:[troops before], defenders:[troops before], winner:'atk|def', outcome,
+             rounds:[{hits:[{by,target,roll,need,hit,dead,soaked}], heals:[{troop,hp}], note}], promoted:[{troop,name}], fled:[troopId], why}
+     The fight is already decided; this only plays it back. */
+  function battleScreen(host, book, info) {
+    const u = id => book.unit(id).name, place = book.lands[info.to], A = info.attackers.map(t => ({ ...t, side: 'atk' })), D = info.defenders.map(t => ({ ...t, side: 'def' })), all = A.concat(D);
+    const T = {}; all.forEach(t => { T[t.id] = t; t.start = t.hp; }); const mineAtk = info.atkOwner === book.me, mineDef = info.defOwner === book.me, own = s => s === 'atk' ? info.atkOwner : info.defOwner;
+    const whose = s => own(s) == null ? 'The' : own(s) === book.me ? 'Your' : book.name(own(s)) + '’s', where = place ? place.name : 'the territory', whoName = p => p == null ? 'Local troops' : book.name(p);
+    const label = (s, p) => p === book.me ? (s === 'atk' ? 'You attack' : 'You defend') : p == null ? 'Local troops defend' : book.name(p) + (s === 'atk' ? ' attacks' : ' defends');
+    const side = (arr, s, p) => `<section class="side ${s}" style="${book.vars(p)}"><h3>${p == null ? '' : Icons.emblemSvg(p, 14)}${esc(label(s, p))}</h3><div class="ranks k${arr.length}">${arr.map(t => `<div class="bt" data-u="${esc(t.id)}"><span class="art">${Icons.svg(t.unit, { size: 42 })}</span><span class="nm">${esc(u(t.unit))}</span>${pips(t.hp, book.unit(t.unit).hp)}${chevron(book, t, 14)}<span class="roll"></span></div>`).join('')}</div></section>`;
+    /* the ground they fight on, in the same strokes as the map */
+    const G = { mountain: ['M4 58 30 14 56 58M44 66 66 30 88 66', 'M30 14 56 58H36zM66 30 88 66H71z'], city: ['', 'M8 10h26v20H8zM42 10h12v12H42zM42 28h36v14H42zM10 42h16v28H10zM34 52h22v18H34zM64 52h16v24H64z'], open: ['M8 20h40M20 28h34M52 58h34M40 66h30', ''] }[info.terrain] || ['', ''];
+    const box = el('battle ' + info.terrain + (info.kind === 'strike' ? ' shelling' : ''), `<svg class="field" aria-hidden="true"><defs><pattern id="gr" width="92" height="80" patternUnits="userSpaceOnUse"><path class="r-fill" d="${G[1]}"/><path class="r-line" d="${G[0]}" stroke-width="2.5"/></pattern></defs><rect width="100%" height="100%" fill="url(#gr)"/></svg>
+      <header><h2>${info.kind === 'strike' ? 'Bombarding ' : 'Battle for '}${esc(where)}</h2><span>${Icons.svg(info.terrain, { size: 18 })}${esc(terrainName(book, info.terrain))}</span></header>${side(D, 'def', info.defOwner)}
+      <div class="mid" style="--ac:${book.color(info.atkOwner)};--dc:${book.color(info.defOwner)}"><div class="front2"><i></i></div><p class="rd" aria-live="polite"></p><p class="ln" aria-live="polite"></p></div>${side(A, 'atk', info.atkOwner)}
+      <footer><button class="btn ghost" data-b="pause">${Icons.svg('pause', { size: 18 })}Pause</button><button class="btn" data-b="skip">${Icons.svg('skip', { size: 18 })}Skip to result</button></footer><svg class="shots" aria-hidden="true"></svg>`);
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Battle for ' + where);
+    host.appendChild(box);
+    const $ = s => box.querySelector(s), cards = {}; box.querySelectorAll('[data-u]').forEach(c => { cards[c.dataset.u] = c; }); const shots = $('.shots');
+    const score = {}, luck = { atk: [0, 0], def: [0, 0] }; let skip = false, paused = false, wake = null, done = false;
+    const hold = async ms => { if (skip) return; let left = ms; while (left > 0 && !skip) { if (paused) { await new Promise(r => { wake = r; }); continue; } const s = Math.min(60, left); await wait(s); left -= s; } };
+    const setHp = t => { const c = cards[t.id]; if (!c) return; c.querySelector('.pips').outerHTML = pips(t.hp, book.unit(t.unit).hp); c.classList.toggle('dead', t.hp <= 0); };
+    const share = () => { const h = q => q.reduce((a, t) => a + t.hp, 0), a = h(A), d = h(D); $('.front2').style.setProperty('--w', (a + d ? a / (a + d) * 100 : 50) + '%'); };
+    const apply = h => { const t = T[h.target], b = T[h.by]; if (b) { luck[b.side][0] += h.hit ? 1 : 0; luck[b.side][1] += Math.max(0, 7 - h.need) / 6; } if (!t || !h.hit || h.soaked) return; t.hp = h.dead ? 0 : Math.max(0, t.hp - (h.dmg || 1)); setHp(t); if (b) { const k = b.side + '|' + b.unit + '|' + t.unit; score[k] = (score[k] || 0) + 1; } };
+    const line = r => { if (r.note) return r.note; const s = r.hits.find(h => h.soaked); if (s && T[s.target]) return `${u(T[s.target].unit)} ${(book.unit(T[s.target].unit).special || {}).key === 'digin' ? 'dug in' : 'shrugs it off'}: hit ignored`;
+      const k = r.hits.find(h => h.dead) || r.hits.find(h => h.hit); if (!k || !T[k.by] || !T[k.target]) return 'Every shot misses'; const w = T[k.by]; return `${whose(w.side)} ${u(w.unit)} ${k.dead ? 'destroys' : 'hits'} ${u(T[k.target].unit)}: rolled ${k.roll}, needed ${k.need}${k.need < 6 ? ' or more' : ''}`; };
+    const trace = hs => { const o = box.getBoundingClientRect(); shots.innerHTML = hs.filter(h => h.hit).map(h => { const a = cards[h.by], b = cards[h.target]; if (!a || !b) return ''; const p = a.getBoundingClientRect(), q = b.getBoundingClientRect(), up = p.top > q.top; return `<path pathLength="1" d="M${p.left + p.width / 2 - o.left} ${(up ? p.top : p.bottom) - o.top}L${q.left + q.width / 2 - o.left} ${(up ? q.bottom - 24 : q.top + 24) - o.top}"/>`; }).join(''); };
+    const clear = () => box.querySelectorAll('.roll').forEach(x => { x.innerHTML = ''; });
+    (async function play() {
+      share(); $('.rd').textContent = 'Both sides take position'; $('.ln').textContent = 'White die: a miss. Dark die: a hit.'; await hold(900); box.classList.add('dice');
+      for (let i = 0; i < info.rounds.length; i++) { const r = info.rounds[i];
+        if (!skip) { $('.rd').textContent = `Clash ${i + 1}`; $('.ln').textContent = ''; clear();
+          r.hits.forEach(h => { const c = cards[h.by]; if (c) { const q = c.querySelector('.roll'), two = (book.unit(T[h.by].unit).dice || 1) > 1; q.classList.toggle('two', two); const old = [...q.querySelectorAll('svg')].map(x => x.outerHTML).join(''); q.innerHTML = old + Icons.die(h.roll, two ? 24 : 32, h.hit ? 'yes' : 'no') + `<em>${h.need >= 7 ? 'no target' : h.need === 6 ? 'needs 6' : 'needs ' + h.need + '+'}</em>`; } }); box.classList.add('rolling'); if (info.onRound) info.onRound(r, id => cards[id]); await hold(640); box.classList.remove('rolling'); if (!skip) trace(r.hits); }
+        r.hits.forEach(apply); (r.heals || []).forEach(h => { const t = T[h.troop]; if (t) { t.hp = h.hp; setHp(t); } }); share();
+        if (!skip) { $('.ln').textContent = line(r); await hold(240); r.hits.filter(h => h.hit).forEach(h => { const c = cards[h.target]; if (c) { c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); } }); await hold(1150); shots.innerHTML = ''; } }
+      finish();
+    })();
+    function finish() {
+      done = true; shots.innerHTML = ''; clear(); box.classList.remove('dice', 'rolling'); box.classList.add('over'); const win = info.winner === 'atk', iWon = win ? mineAtk : mineDef, ws = win ? 'atk' : 'def', ls = win ? 'def' : 'atk';
+      const up = info.promoted || []; up.forEach(p => { const c = cards[p.troop], t = T[p.troop]; if (!c || !t) return; t.xp = p.xp != null ? p.xp : t.xp; const k = c.querySelector('.rk'), s = Icons.svg('rank' + Math.min(2, p.rank || book.rank(t.xp) || 1), { size: 14, title: p.name, cls: 'rk' }); if (k) k.outerHTML = s; else c.insertAdjacentHTML('beforeend', s); c.classList.add('up'); });
+      const head = mineAtk ? (win ? `You took ${where}` : `${where} held out`) : mineDef ? (win ? `You lost ${where}` : `You held ${where}`) : `${whoName(own(ws))} ${win ? 'took' : 'held'} ${where}`;
+      /* one reason, the biggest: time ran out, nobody left to hold land, or the pairing that did the most damage, plus the dice if they were far from average */
+      let why = info.why || ''; if (!why) { const best = Object.keys(score).filter(k => k.startsWith(ws)).sort((a, b) => score[b] - score[a])[0], alive = s => s.some(t => t.hp > 0);
+        if (info.outcome === 'held') why = `After ${count(info.rounds.length, 'clash', 'clashes')} the defenders were still standing, so they keep it.`;
+        else if (alive(ls === 'atk' ? A : D) && !(info.fled || []).length && /Lost$/.test(info.outcome || '')) why = `${ls === 'atk' && mineAtk ? 'You had' : 'They had'} nobody left who can hold land.`;
+        else if (best && score[best] > 1) { const b = best.split('|'); why = `${whose(ws)} ${u(b[1])} decided it: ${count(score[best], 'hit')} on ${u(b[2])}.`; } else why = `${whose(ws)} troops landed ${count(luck[ws][0], 'hit')}, the other side ${luck[ls][0]}.`;
+        const m = mineAtk ? 'atk' : 'def', l = luck[m]; if ((mineAtk || mineDef) && l[1] >= 2 && Math.abs(l[0] - l[1]) / l[1] >= .4) why += ` Your dice were ${l[0] > l[1] ? 'lucky' : 'unlucky'}: ${count(l[0], 'hit')}, about ${Math.round(l[1])} expected.`; }
+      const lost = s => s.filter(t => t.hp <= 0).length, fell = (info.fled || []).length, me = mineAtk ? A : mineDef ? D : null, foe = mineAtk ? D : A;
+      const sum = (me ? `Lost: you ${lost(me)}, them ${lost(foe)}.` : `Lost: attackers ${lost(A)}, defenders ${lost(D)}.`) + (fell ? ` ${count(fell, 'troop')} fell back.` : '') + (up.length ? ` Promoted: ${list(up.map(p => T[p.troop] ? u(T[p.troop].unit) : '').filter(Boolean))}.` : '');
+      const shelled = info.outcome === 'struck', dmg = shelled ? info.rounds.reduce((n, q) => n + q.hits.filter(h => h.hit && !h.soaked && T[h.by] && T[h.by].side === 'atk').reduce((m, h) => m + (h.dmg || 1), 0), 0) : 0;
+      if (shelled) { why = D.every(t => t.hp <= 0) ? 'Nobody is left there. Send a troop to walk in.' : 'The damage stays until they heal.'; }
+      $('.rd').textContent = shelled ? (dmg ? `${count(dmg, 'point')} of damage` : 'Every shot missed') : head; $('.ln').innerHTML = `${esc(why)}<span>${esc(sum)}</span>`; $('.mid').classList.add(!me ? 'plain' : iWon ? 'won' : 'lost'); $('footer').innerHTML = `<button class="btn" data-b="close">Back to map</button>`; share(); box._t = Date.now();
+    }
+    return new Promise(res => box.addEventListener('click', e => { const b = e.target.closest('[data-b]'); if (!b) return; const k = b.dataset.b;
+      if (k === 'skip') { skip = true; paused = false; if (wake) wake(); } else if (k === 'pause') { paused = !paused; b.innerHTML = paused ? Icons.svg('play', { size: 18 }) + 'Play' : Icons.svg('pause', { size: 18 }) + 'Pause'; if (!paused && wake) wake(); }
+      else if (k === 'close' && done && Date.now() - box._t > 250) { box.classList.add('gone'); setTimeout(() => box.remove(), calm() ? 0 : 160); res(); } }));
+  }
+
+  /* ================================================================== MOUNT */
+  function mount(rootEl, o) {
+    const book = makeBook(o), cb = o.cb; rootEl.classList.add('war');
+    const mapEl = el('mapbox'), top = el('topbar', null, 'header'), bot = el('botbar', null, 'nav'), sheet = el('sheet', null, 'section'), toastEl = el('toast'); toastEl.setAttribute('aria-live', 'polite'); sheet.setAttribute('role', 'dialog');
+    rootEl.append(mapEl, top, toastEl, bot, sheet);
+    book.income = o.income || (p => { const s = { food: 0, steel: 0, oil: 0, money: 0 }, add = x => RES.forEach(r => { s[r] += (x || {})[r] || 0; }); book.map.territories.forEach(t => { if (book.land(t.id).owner === p) { add(t.income); if (t.capital) add(book.rules.capitalIncome); } }); book.map.continents.forEach(c => { if (book.map.territories.filter(t => t.continent === c.id).every(t => book.land(t.id).owner === p)) add(c.bonus); }); return s; });
+    const ASK = o.askBelow == null ? .15 : o.askBelow; let view = null, memo = {}, fresh = true;   // view = {type, ...}
+    const odds = (from, to, ids, kind) => { if (!ids.length) return 0; const k = from + '>' + to + ':' + ids.join() + (kind || ''); if (!(k in memo)) memo[k] = book.land(to).troops.length ? cb.odds(from, to, ids, kind || 'attack') : FREE; return memo[k]; };
+    const homes = () => { const a = book.map.territories.filter(t => book.land(t.id).owner === book.me).sort((x, y) => (y.capital ? 1 : 0) - (x.capital ? 1 : 0)).map(t => t.id); return a.length ? a : book.map.territories.slice(0, 1).map(t => t.id); };
+    const places = () => { const s = new Set(); ((book.legal && book.legal.buy) || []).forEach(b => b.territories.forEach(t => s.add(t))); return [...s].sort((a, b) => (book.lands[b].capital ? 1 : 0) - (book.lands[a].capital ? 1 : 0)); };
+    const map = createMap(mapEl, {
+      map: o.map, canOrder: id => Object.keys(book.targets(id)).length > 0,
+      onTap: id => { if (book.locked) return; id ? openLand(id) : (lead = null, close()); },
+      onView: () => { if (book.state) bars(); },
+      onChip: id => { const from = (view && view.id) || lead; const k = from && book.targets(from)[id]; if (!k) return; k.attack ? openOrder(from, id) : k.strike ? strikeAll(from, id) : moveAll(from, id); },
+      onAim: id => { hideSheet(); map.select(id, warTargets(id)); }, onAimEnd: () => { map.select(null); view = null; },
+      /* one gesture is the whole order; only a near-hopeless attack (under askBelow) stops at the attack sheet first */
+      onOrder: (f, t) => { const k = book.targets(f)[t]; if (!k) return; if (k.attack && odds(f, t, book.crew(f, t, 'attack')) < ASK) return openOrder(f, t); k.attack ? run({ type: 'attack', from: f, to: t, units: book.crew(f, t, 'attack') }) : k.strike ? strikeAll(f, t) : moveAll(f, t); },
+      describe: (f, t) => { if (!t) return { kind: 'none', html: '<span>Push onto a marked place, or let go to cancel</span>' }; const k = book.targets(f)[t], nm = esc(book.lands[t].name); const closes = book.legal.movesEndBuying && !book.buyClosed ? '<small>Buying ends for this turn</small>' : '';
+        if (k.attack) { const c = book.crew(f, t, 'attack'); return { kind: 'attack', html: `<b>${pct(odds(f, t, c))}</b><span>${book.land(t).troops.length ? 'Attack' : 'Walk into'} ${nm} with ${c.length}${odds(f, t, c) < ASK ? '<small>Very low. You will be asked first.</small>' : closes}</span>` }; }
+        if (k.strike) return { kind: 'attack', html: `${Icons.svg('strike', { size: 20 })}<span>Bombard ${nm} with ${count(book.crew(f, t, 'strike').length, 'gun')}<small>They cannot shoot back</small></span>` };
+        const c = book.crew(f, t, 'move'), n = k.move.units.length; return { kind: 'move', html: `${Icons.svg('move', { size: 20 })}<span>${c.length ? `Move ${c.length < n ? c.length + ' of ' + n : c.length} to ${nm}` : nm + ' is full'}</span>` }; }
+    });
+    const warTargets = id => { const t = book.targets(id), r = {}; for (const k in t) r[k] = t[k]; return r; };
+    let lead = null;     // the army that has just won: its next targets stay marked on the map
+    const chipsFor = (id, tg) => Object.keys(tg).map(to => { const kind = tg[to].attack ? 'attack' : tg[to].strike ? 'strike' : 'move', c = book.crew(id, to, kind); return c.length ? { id: to, kind, text: kind === 'attack' ? pct(odds(id, to, c)) : kind === 'strike' ? 'Bombard' : 'Move', say: { attack: 'Attack ', strike: 'Bombard ', move: 'Move to ' }[kind] + book.lands[to].name } : null; }).filter(Boolean);
+    /* only the parts of a bar that changed are redrawn, so a finger already on a button never loses it */
+    const put = (e, html) => { if (e._html === html) return; e._html = html; const n = el('', html), a = [...e.children], b = [...n.children]; if (a.length !== b.length) { e.innerHTML = html; return; } b.forEach((q, i) => { if (q.outerHTML !== a[i].outerHTML) a[i].replaceWith(q); }); };
+    const bars = () => { const b = book; put(top, topBar(b)); let n = 0; b.map.territories.forEach(t => { if (Object.keys(b.targets(t.id)).length) n += b.ready(t.id).length; }); put(bot, bottomBar(b, { ready: n, zoomed: map.zoomed(), attacks: ((b.legal && b.legal.moves) || []).some(m => m.kind !== 'move') })); rootEl.style.cssText = b.vars(b.me); };
+    const paint = () => { map.update(id => { const l = book.land(id), t = book.lands[id], c = book.color(l.owner); return { owner: l.owner, mine: l.owner === book.me, color: c, vars: book.vars(l.owner), fill: l.owner == null ? '#C9CDB9' : mix('#D9DCCB', c, .58), grab: l.owner === book.me && book.mine() && Object.keys(book.targets(id)).length > 0 && book.ready(id).length > 0,
+      troops: l.troops.map(q => ({ unit: q.unit, hp: q.hp, max: book.unit(q.unit).hp, acted: !!(q.acted && l.owner === book.me && book.mine()) })).sort((a, b) => (book.unit(a.unit)._i || 0) - (book.unit(b.unit)._i || 0)),
+      say: `${t.name}, ${terrainName(book, t.terrain)}${t.capital ? ', capital' : ''}, ${l.owner == null ? 'no owner' : l.owner === book.me ? 'yours' : book.name(l.owner)}, ${l.troops.length ? l.troops.map(q => book.unit(q.unit).name).join(', ') : 'no troops'}` }; }); };
+
+    /* ----- sheet handling ----- */
+    const draw = keep => { if (!view) return; const b = sheet.querySelector('.body'), y = keep && b ? b.scrollTop : 0, p = sheet.querySelector('.places'), px = keep && p ? p.scrollLeft : 0; const f = { land: () => territorySheet(book, view.id, view), buy: () => buySheet(book, view), order: () => orderSheet(book, view), trade: () => tradeSheet(book, view), guide: () => guideScreen(book, view) }[view.type];
+      const foc = keep && document.activeElement && document.activeElement.dataset ? document.activeElement.dataset : null;
+      sheet.innerHTML = f(); sheet.className = 'sheet on ' + view.type + (view.type === 'land' && book.land(view.id).owner === book.me ? ' mine' : ''); const n = sheet.querySelector('.body'); if (n) n.scrollTop = y; const q = sheet.querySelector('.places'); if (q) q.scrollLeft = px;
+      if (foc && foc.do) { const a = sheet.querySelector(`[data-do="${foc.do}"]${foc.id ? `[data-id="${foc.id}"]` : ''}`); if (a) a.focus({ preventScroll: true }); } };
+    const hideSheet = () => { sheet.className = 'sheet ' + (view ? view.type : ''); };
+    const close = () => { hideSheet(); view = null; map.select(null); map.clearArrow(); map.settle(); };
+    const show = v => { const same = view && view.type === v.type; view = v; draw(same); };
+    const sheetH = () => sheet.getBoundingClientRect().height;
+    /* the winner may go on: mark where it can strike next, without covering the map */
+    function again(id) { const tg = {}, t = book.targets(id); for (const k in t) if (t[k].attack) tg[k] = t[k]; if (!Object.keys(tg).length) return false; lead = id; map.select(id, tg); map.chips(chipsFor(id, tg)); return true; }
+    function openLand(id) { lead = null; map.clearArrow();
+      const mine = book.land(id).owner === book.me; const tg = mine ? warTargets(id) : {}; show({ type: 'land', id, odds, places, troop: null }); map.select(id, tg);
+      map.chips(chipsFor(id, tg));
+      map.show([id].concat(Object.keys(tg)), sheetH(), id);
+    }
+    function openOrder(from, to) { const kind = book.targets(from)[to].attack ? 'attack' : 'move'; show({ type: 'order', order: { from, to, kind }, picked: new Set(book.crew(from, to, kind)), odds }); map.select(from, { [to]: 1 }); map.show([to], sheetH(), to, .82); setTimeout(() => { if (view && view.type === 'order') map.link(from, to); }, calm() ? 0 : 280); }
+    function openBuy(at) { const pl = places(); const pref = at && pl.includes(at) ? at : pl.filter(p => book.free(p) > 0)[0] || pl[0] || null; const v = { type: 'buy', at: pref, basket: [], places, spent() { const s = {}; v.basket.forEach(b => book.cost(b.unit).forEach(c => { s[c[0]] = (s[c[0]] || 0) + c[1]; })); return s; } }; map.select(null); show(v); }
+    async function run(a) { if (book.locked) return; lead = null; close(); book.locked = true; try { await cb.act(a); } catch (e) { toast(e.message); } book.locked = false; }
+    const strikeAll = (f, t) => run({ type: 'strike', from: f, to: t, units: book.crew(f, t, 'strike') });
+    const moveAll = (f, t) => { const c = book.crew(f, t, 'move'); if (!c.length) return toast(book.lands[t].name + ' is full'); return run({ type: 'move', from: f, to: t, units: c }); };
+
+    const DO = {
+      close, guide: () => { map.select(null); show({ type: 'guide', unit: null, get extra() { return o.extra ? o.extra() : ''; } }); }, trade: () => { map.select(null); show({ type: 'trade', give: null, get: null }); }, buy: () => openBuy(), buyat: d => openBuy(d.id),
+      zoom: () => { map.zoomed() ? map.fitAll() : map.home(homes()); }, hurry: () => { if (cb.hurry) cb.hurry(); }, over: () => { if (cb.over) cb.over(); }, end: async () => { close(); if (!book.locked) await cb.endTurn(); },
+      troop: d => { view.troop = view.troop === d.id ? null : d.id; draw(true); if (view.troop) { const x = sheet.querySelector('.detail'); if (x) x.scrollIntoView({ block: 'nearest' }); } }, unit: d => { view.unit = d.id; draw(true); },
+      tofortify: async () => { lead = null; close(); if (!book.locked) await cb.toFortify(); }, strike: d => strikeAll(d.from, d.to),
+      order: d => openOrder(d.from, d.to), moveall: d => moveAll(d.from, d.to),
+      at: d => { view.at = d.id; draw(true); }, more: d => { view.basket.push({ unit: d.id, at: view.at }); draw(true); }, less: d => { const i = view.basket.map(b => b.unit + b.at).lastIndexOf(d.id + view.at); if (i >= 0) view.basket.splice(i, 1); draw(true); },
+      paybuy: () => run({ type: 'buyMany', items: view.basket.slice() }),
+      pick: d => { const q = view.order, P = view.picked, id = book.targets(q.from)[q.to][q.kind].units.find(i => String(i) === d.id); if (P.has(id)) P.delete(id); else { if (P.size >= book.most(q.from, q.to, q.kind)) { const c = book.crew(q.from, q.to, q.kind).filter(i => P.has(i)); P.delete(c.length ? c[c.length - 1] : [...P][0]); } P.add(id); } draw(true); },
+      pickall: () => { const q = view.order; view.picked = view.picked.size >= book.most(q.from, q.to, q.kind) ? new Set() : new Set(book.crew(q.from, q.to, q.kind)); draw(true); },
+      send: () => run({ type: view.order.kind, from: view.order.from, to: view.order.to, units: [...view.picked] }),
+      give: d => { view.give = d.id; if (view.get === d.id) view.get = null; draw(true); }, get: d => { view.get = d.id; draw(true); }, paytrade: () => { const a = { type: 'trade', give: view.give, get: view.get }; run(a); }
+    };
+    rootEl.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && !b.disabled && DO[b.dataset.do]) DO[b.dataset.do](b.dataset); });
+    root.addEventListener('keydown', e => { if (e.key === 'Escape' && view) close(); });
+    /* pull the tab down to put a sheet away */
+    let drag = null; sheet.addEventListener('pointerdown', e => { if (e.target.closest('.tab') && !e.target.closest('button')) { drag = { y: e.clientY, d: 0 }; } });
+    sheet.addEventListener('pointermove', e => { if (!drag) return; drag.d = Math.max(0, e.clientY - drag.y); sheet.style.transition = 'none'; sheet.style.transform = `translateY(${drag.d}px)`; });
+    const drop = () => { if (!drag) return; const d = drag.d; drag = null; sheet.style.transition = ''; sheet.style.transform = ''; if (d > 70) close(); }; sheet.addEventListener('pointerup', drop); sheet.addEventListener('pointercancel', drop);
+
+    let tt = 0; function toast(text, act) { clearTimeout(tt); toastEl.innerHTML = `<span>${esc(text)}</span>${act ? `<button>${esc(act.label)}</button>` : ''}`; toastEl.classList.add('on'); if (act) toastEl.querySelector('button').onclick = () => { toastEl.classList.remove('on'); act.run(); }; tt = setTimeout(() => toastEl.classList.remove('on'), act ? 6000 : 3200); }
+    const inset = () => { map.setInset({ top: top.offsetHeight, bottom: bot.offsetHeight }); toastEl.style.bottom = bot.offsetHeight + 10 + 'px'; };
+    root.addEventListener('resize', inset);
+
+    return {
+      book, map, toast, close, open: openLand, openBuy, openOrder, openGuide: DO.guide, openTrade: DO.trade,
+      update(state, legal, extra) { Object.assign(book, { state, legal }, extra || {}); memo = {}; bars(); paint(); if (view && view.type === 'trade') draw(true); if (fresh) { fresh = false; inset(); map.open(homes()); } },
+      battle: info => { close(); return battleScreen(rootEl, book, info); },
+      again, focusOn: (a, b) => { if (map.zoomed() && !view) map.show([b, a], 0, b); }, showOrder: (f, t, p, ms) => map.showOrder(f, t, book.color(p), ms), focus: id => map.focus(id)
+    };
+  }
+
+  /* ================================================================== CONNECT: plug an engine in
+     Engine needs legal, apply, odds; forecast, view and income are used when they exist (they do in engine/engine.js).
+     opts = {map, troops, rules, me, bot(state) -> action, onState(state) for saving, onOver(state) for the end screen} */
+  function connect(rootEl, Engine, state, opts) {
+    let S = state, W = state, before = null, ui, fast = false; const me = opts.me || 0, cur = s => READ.current(s), over = s => s.phase === 'over' || s.winner != null, land = id => opts.map.territories.find(t => t.id === id), names = id => land(id).name;
+    /* While you may still buy, the map already shows where troops could go: that is read from a peek at the war phase. */
+    /* In step 1 everything is open at once: buying and moving (the engine's own step) and attacks (read from a peek at step 2). The first attack closes buying. */
+    const legalNow = s => { const l = Engine.legal(s); W = s; if (l.phase !== 'buy') return l; const n = Engine.apply(s, { type: 'next' }).state; W = n; return Object.assign({}, l, { movesEndBuying: true, moves: l.moves.concat(Engine.legal(n).moves) }); };
+    const seen = s => Engine.view ? Engine.view(s, me) : s;
+    const refresh = busy => { const mine = cur(S) === me && !over(S), l = mine ? legalNow(S) : { buy: [], moves: [], phase: S.phase }; ui.update(seen(S), l, { over: over(S), busy: !!busy || !mine, buyClosed: l.phase !== 'buy' }); if (opts.onState) opts.onState(S); if (over(S) && opts.onOver) opts.onOver(S); };
+    /* the engine reports a battle as one "battle" event, then its rounds and what happened to the troops */
+    const fights = ev => { const out = []; let b = null; (ev || []).forEach(e => { if (e.type === 'battle') out.push(b = { from: e.from, to: e.to, terrain: e.terrain, atkOwner: e.player, defOwner: e.enemy, attackers: e.attackers, defenders: e.defenders, kind: e.kind, winner: e.winner, outcome: e.outcome, rounds: [], promoted: [], fled: [] });
+      else if (b && e.type === 'round') b.rounds.push(e); else if (b && e.type === 'promotion') b.promoted.push(e); else if (b && e.type === 'retreat' && !/break through/.test(e.reason || '')) b.fled.push(...e.troops); }); return out; };
+    const step = a => { const r = Engine.apply(S, a); S = r.state; if (opts.onEvents) opts.onEvents(r.events || []); return r.events || []; };
+    const undo = () => { if (before) { S = before; before = null; refresh(); ui.toast('Taken back'); } };
+    const cb = {
+      odds: (from, to, ids, kind) => { if (Engine.forecast) try { return Engine.forecast(W, { type: kind || 'attack', from, to, units: ids }, opts.samples || 400); } catch (e) { return 0; }
+        const A = READ.land(S, from).troops.filter(t => ids.includes(t.id)), D = READ.land(S, to).troops; return D.length ? Engine.odds(A, D, land(to).terrain, opts.troops, opts.samples || 400) : 1; },
+      undo, hurry: () => { fast = true; }, over: () => { if (opts.onOver) opts.onOver(S); },
+      async act(a) {
+        const p = S; try {
+          if (a.type === 'buyMany') { a.items.forEach(i => step({ type: 'buy', unit: i.unit, at: i.at })); before = p; refresh(); return ui.toast(`Bought ${count(a.items.length, 'troop')}`, { label: 'Undo', run: undo }); }
+          if (a.type === 'trade') { step(a); before = p; refresh(); return ui.toast(`Traded ${a.give} for ${a.get}`, { label: 'Undo', run: undo }); }
+          if (S.phase === 'buy' && a.type !== 'move') { step({ type: 'next' }); }
+          const ev = step(a), b = fights(ev);
+          if (!b.length) { before = p; refresh(); return ui.toast(`${count(a.units.length, 'troop')} moved to ${names(a.to)}`, { label: 'Undo', run: undo }); }
+          before = null; for (const f of b) { f.onRound = opts.onRound; await ui.battle(f); if (opts.onBattle) opts.onBattle(f); } refresh(); if (over(S)) { if (opts.onOver) opts.onOver(S); return; }
+          if (a.type === 'attack' && READ.land(S, a.to).owner === me && ui.again(a.to)) ui.toast('This army can attack again');
+        } catch (e) { S = p; refresh(); ui.toast(e.message); }
+      },
+      /* step 2 to step 3 */
+      async toFortify() { before = null; if (S.phase === 'buy') step({ type: 'next' }); if (S.phase === 'war') step({ type: 'next' }); refresh(); },
+      /* Rivals play: one arrow at a time, about five seconds in all, and one tap skips the rest. */
+      async endTurn() {
+        before = null; fast = false; let g = 0; const news = [], t0 = Date.now(); while (cur(S) === me && !over(S) && g++ < 6) step({ type: 'next' }); refresh(true);
+        const seat = cur(S); if (seat === me && !over(S)) return refresh();
+        while (cur(S) !== me && !over(S) && g++ < 600) { const who = cur(S); let a = opts.bot(S), ev; try { ev = step(a); } catch (e) { ev = step({ type: 'next' }); a = {}; }
+          const quick = fast || Date.now() - t0 > 4500, b = fights(ev), took = ev.find(e => e.type === 'capture');
+          if (!quick && (a.type === 'attack' || a.type === 'strike')) { await ui.showOrder(a.from, a.to, who); }
+          if (!quick && (cur(S) !== who || took)) refresh(true);
+          for (const f of b) if (f.defOwner === me) { news.push(f); if (!quick) { ui.toast(`${ui.book.name(who)} attacks ${names(f.to)}. ${f.winner === 'def' ? 'You held it.' : 'You lost it.'}`); await wait(700); } }
+          if (g % 12 === 0) await wait(0); }
+        refresh(); if (over(S) && opts.onOver) opts.onOver(S); if (over(S)) return ui.toast(S.winner === me ? 'You win the match' : `${ui.book.name(S.winner)} wins the match`);
+        if (news.length) { const f = news.find(q => q.winner === 'atk') || news[0], lost = news.filter(q => q.winner === 'atk').length; ui.toast(news.length === 1 ? `${ui.book.name(f.atkOwner)} attacked ${names(f.to)}. ${lost ? 'You lost it.' : 'You held it.'}` : `Attacked ${news.length} times. You lost ${lost ? count(lost, 'territory', 'territories') : 'nothing'}.`, { label: 'Watch', run: () => ui.battle(f) }); }
+        else ui.toast('Your turn. Nobody attacked you.');
+      }
+    };
+    const income = opts.income || (Engine.income ? p => { const i = Engine.income(S, p); return i.gain || i; } : null);
+    ui = mount(rootEl, Object.assign({}, opts, { me, cb, income })); refresh(); ui.state = () => S; ui.cb = cb; return ui;
+  }
+
+  /* ================================================================== ONLINE: the server owns the match
+     opts as for connect, and send(action) -> {v}. Give every message of the server to push(message). The page shows them one after another. */
+  function follow(rootEl, Engine, first, opts) {
+    const me = opts.me, queue = []; let S = first.game.state, msg = first, W = S, shown = first.v, busy = false, waiting = [], ui, sending = false;
+    const cur = s => READ.current(s), over = s => s.phase === 'over', land = id => opts.map.territories.find(t => t.id === id), names = id => land(id).name;
+    const myTurn = () => !over(S) && msg.game && msg.game.waiting.includes(me) && !msg.game.botFinishing && msg.room.status === 'playing';
+    const legalNow = s => { const l = Engine.legal(s); W = s; if (l.phase !== 'buy') return l; const n = Engine.apply(s, { type: 'next' }).state; W = n; return Object.assign({}, l, { movesEndBuying: true, moves: l.moves.concat(Engine.legal(n).moves) }); };
+    const refresh = () => { const mine = myTurn(), l = mine ? legalNow(S) : { buy: [], moves: [], phase: S.phase }; ui.update(S, l, { over: over(S), online: true, busy: !mine, buyClosed: l.phase !== 'buy' }); tick(); };
+    const fights = ev => { const out = []; let b = null; ev.forEach(e => { if (e.type === 'battle') out.push(b = { from: e.from, to: e.to, terrain: e.terrain, atkOwner: e.player, defOwner: e.enemy, attackers: e.attackers, defenders: e.defenders, kind: e.kind, winner: e.winner, outcome: e.outcome, rounds: [], promoted: [], fled: [] });
+      else if (b && e.type === 'round') b.rounds.push(e); else if (b && e.type === 'promotion') b.promoted.push(e); else if (b && e.type === 'retreat') b.fled.push(...e.troops); }); return out; };
+    /* what is left of the turn, by this phone's own clock */
+    const tick = () => { const c = rootEl.querySelector('.clk'); if (!c) return; const g = msg.game; if (!g || over(S)) { c.textContent = ''; return; } const human = !READ.players(S)[cur(S)].bot; const s = Math.max(0, Math.ceil((g.endsAt - Date.now()) / 1000)); c.textContent = g.paused || !human ? '' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; c.classList.toggle('low', s <= 20 && myTurn()); };
+    const timer = setInterval(tick, 500);
+    async function play(m) {
+      const before = S, hurry = queue.length > 4 || document.hidden, b = fights(m.events || []); msg = m; S = m.game.state; if (opts.onEvents) opts.onEvents(m.events || []);
+      for (const f of b) {
+        if (f.atkOwner === me && !m.game.botFinishing) { f.onRound = opts.onRound; await ui.battle(f); if (opts.onBattle) opts.onBattle(f); }
+        else if (!hurry) { ui.focusOn(f.from, f.to); await ui.showOrder(f.from, f.to, f.atkOwner, 420); }
+      }
+      refresh();
+      for (const f of b) if (f.defOwner === me) { ui.toast(`${ui.book.name(f.atkOwner)} ${f.kind === 'strike' ? 'bombarded' : 'attacked'} ${names(f.to)}. ${f.kind === 'strike' ? '' : f.winner === 'def' ? 'You held it.' : 'You lost it.'}`, { label: 'Watch', run: () => ui.battle(f) }); if (!hurry) await wait(900); }
+      if (over(S)) { if (!over(before) && opts.onOver) opts.onOver(S); return; }
+      if (cur(S) === me && cur(before) !== me && !b.some(f => f.defOwner === me)) ui.toast('Your turn');
+      if (m.game.botFinishing && !(msgBefore && msgBefore.game && msgBefore.game.botFinishing)) ui.toast('Time ran out. A bot finishes your turn.');
+    }
+    let msgBefore = first;
+    async function drain() { if (busy) return; busy = true; while (queue.length) { const m = queue.shift(); try { await play(m); } catch (e) { S = m.game.state; refresh(); } msgBefore = m; shown = m.v; } busy = false; const w = waiting; waiting = []; w.forEach(f => f()); }
+    const settled = v => new Promise(ok => { const look = () => { if (shown >= v && !busy) ok(); else waiting.push(look); }; look(); setTimeout(ok, 12000); });
+    const send = async a => { if (sending) return false; sending = true; try { const r = await opts.send(a); await settled(r.v || 0); return true; } catch (e) { ui.toast(e.message); refresh(); return false; } finally { sending = false; } };
+    const undo = () => send({ type: 'undo' }).then(ok => { if (ok) ui.toast('Taken back'); });
+    const cb = {
+      odds: (from, to, ids, kind) => { try { return Engine.forecast(W, { type: kind || 'attack', from, to, units: ids }, opts.samples || 400); } catch (e) { return 0; } },
+      undo, hurry() {}, over: () => { if (opts.onOver) opts.onOver(S); },
+      async act(a) {
+        const fight = a.type === 'attack' || a.type === 'strike', empty = a.type === 'attack' && !READ.land(S, a.to).troops.length; if (!await send(a)) return;
+        const back = { label: 'Undo', run: undo };
+        if (a.type === 'buyMany') ui.toast(`Bought ${count(a.items.length, 'troop')}`, back); else if (a.type === 'trade') ui.toast(`Traded ${a.give} for ${a.get}`, back);
+        else if (!fight) ui.toast(`${count(a.units.length, 'troop')} moved to ${names(a.to)}`, back); else if (empty) ui.toast(`${names(a.to)} is yours`);
+        if (a.type === 'attack' && myTurn() && READ.land(S, a.to).owner === me && ui.again(a.to) && !empty) ui.toast('This army can attack again');
+      },
+      async toFortify() { await send({ type: 'fortify' }); }, async endTurn() { await send({ type: 'end' }); }
+    };
+    ui = mount(rootEl, Object.assign({}, opts, { me, cb, income: p => { const i = Engine.income(S, p); return i.gain || i; } })); refresh(); ui.state = () => S; ui.cb = cb;
+    ui.push = m => { if (!m.game) return; if (m.v <= shown) return; if (!(m.events || []).length && queue.length === 0 && !busy) { msgBefore = msg; msg = m; S = m.game.state; shown = m.v; refresh(); const w = waiting; waiting = []; w.forEach(f => f()); return; } queue.push(m); drain(); };
+    ui.end = () => clearInterval(timer);
+    ui.reset = () => { shown = -1; };     // after a lost line the next message counts, whatever its number
+    return ui;
+  }
+
+  root.WarUI = { mount, connect, follow, READ, PALETTE, parts: { makeBook, matchups, createMap, topBar, bottomBar, territorySheet, buySheet, orderSheet, tradeSheet, guideScreen, battleScreen } };
+})(window);

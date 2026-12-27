@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Awasim: War of Capitals</title>
+<meta name="claude:search" content="A turn-based war strategy game for phones, played against computer rivals on a map of territories. You collect food, steel, oil and money, buy six kinds of troops with different abilities, move armies, fight dice battles in chains, reinforce what you took, and win by taking every rival capital. Painted map-table look with troop blocks. Similar in genre to classic world-conquest board games.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+html,body{margin:0;height:100%;background:#3F616B;overflow:hidden;overscroll-behavior:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.app{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
+.app[hidden]{display:none}
+.app .bg{flex:1 1 0;min-height:120px;padding:14px 12px 14px}
+.app .bg svg{width:100%;height:100%;display:block}
+.app .name{position:absolute;top:0;left:0;background:#1F55A5;color:#fff;padding:12px 44px 12px 16px;clip-path:polygon(0 0,100% 0,calc(100% - 26px) 100%,0 100%)}
+.app .name h1{font-size:34px;line-height:1.05;font-weight:800;margin:0}
+.app .name p{font-size:15px;margin:2px 0 0}
+.card{position:relative;flex:none;background:var(--film);border-top:4px solid #1F55A5;max-height:76%;overflow-y:auto;padding:14px 16px calc(16px + var(--sab));display:grid;gap:14px;max-width:560px;width:100%;margin:0 auto}
+.card .stick{position:sticky;bottom:0;box-shadow:0 0 0 10px var(--film)}
+.card fieldset{border:0;padding:0;margin:0;min-width:0}
+.card legend{padding:0;margin-bottom:6px;font-weight:800;font-size:15px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+.card .seg button{border:2px solid var(--line);background:#F1F4EF;min-height:48px;padding:6px 8px;font-size:15px;line-height:1.2}
+.card .seg button[aria-pressed=true]{border-color:#1F55A5;background:#1F55A5;color:#fff;font-weight:800}
+.seg small{display:block;font-size:13px;font-weight:500}
+.card .go,.card .alt{display:block;text-align:center}
+.card .go{background:#1F55A5;color:#fff;font-weight:800;font-size:18px;min-height:56px;width:100%}
+.card .alt{border:2px solid var(--ink);min-height:48px;width:100%;font-weight:800}
+.two{display:grid;gap:8px;grid-template-columns:1fr 1fr}
+.card h2{font-size:26px;line-height:1.1}
+.how{display:grid;gap:8px;padding:0}.how li{padding-left:14px;position:relative}.how li::before{content:"";position:absolute;left:0;top:.55em;width:6px;height:6px;background:#1F55A5}
+.card table{width:100%;border-collapse:collapse}.card td,.card th{text-align:left;padding:7px 4px;border-bottom:1px solid var(--line)}.card td:not(:first-child),.card th:not(:first-child){text-align:right}
+.card i.dot{display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px}
+.three{list-style:none;padding:0;margin:0;display:grid;gap:8px;counter-reset:s}.three li{counter-increment:s;position:relative;padding:8px 10px 8px 46px;background:#F1F4EF}.three li::before{content:counter(s);position:absolute;left:10px;top:9px;width:26px;height:26px;display:grid;place-items:center;border-radius:50%;background:#1F55A5;color:#fff;font-weight:800}
+.quiet2{color:var(--soft);font-size:14px}
+.extra{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 16px 16px;background:var(--film)}
+.war .extra button{border:2px solid var(--ink);min-height:48px;font-weight:800}
+.roll.two{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;width:54px}.roll.two .die{width:25px;height:25px}
+.app .name{pointer-events:none}
+.card input{font:inherit;font-size:18px;width:100%;min-height:50px;padding:0 12px;border:2px solid var(--line);background:#fff;color:var(--ink);-webkit-user-select:text;user-select:text;border-radius:0}.card input:focus{outline:3px solid #1F55A5;outline-offset:0;border-color:#1F55A5}
+.card label{display:grid;gap:5px;font-weight:800;font-size:15px}
+.joinrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}.joinrow .go{width:auto;padding:0 20px;min-height:50px}.joinrow input{text-transform:uppercase;letter-spacing:.2em}
+.code{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#1F55A5;color:#fff;padding:10px 14px}.code b{font-size:38px;line-height:1;letter-spacing:.12em}.code span{font-size:14px;display:block}
+.people{list-style:none;padding:0;margin:0;display:grid;gap:6px}.people li{display:flex;align-items:center;gap:10px;background:#F1F4EF;padding:8px 10px;min-height:44px}.people i{width:18px;height:18px;flex:none}.people span{margin-left:auto;color:var(--soft);font-size:14px}.people li.empty{color:var(--soft);background:none;border:2px dashed var(--line)}
+.card .msg{color:var(--bad);font-weight:800}.card .msg:empty{display:none}
+.card .go:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div class="net" id="net" role="status" hidden></div>
+<div class="app war" id="start" style="position:fixed">
+  <div class="bg" id="bg"></div>
+  <header class="name"><h1>Awasim</h1><p>War of Capitals</p></header>
+  <section class="card" id="card"></section>
+</div>
+<script src="data.js"></script>
+<script src="icons.js"></script>
+<script src="engine.js"></script>
+<script src="bots.js"></script>
+<script src="sound.js"></script>
+<script src="feel.js"></script>
+<script src="ui.js"></script>
+<script src="client-net.js"></script>
+<script src="online.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id), KEY = 'awasim.match.2', PREF = 'awasim.setup.1';
+const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode: plays on, but is not remembered */ } }, del(k) { try { localStorage.removeItem(k); } catch (e) { /* nothing to remove */ } } };
+const NAMES = ['You', 'Osk', 'Verra', 'Dunmore', 'Ilse'], STYLES = ['raider', 'builder', 'capital', 'opportunist'];
+const MAPS = { realm: { data: DATA.realm, name: 'Six Realms', note: 'Fits your screen' }, world: { data: DATA.world, name: 'The World', note: 'Wider, needs zoom' } };
+const pick = Object.assign({ map: 'realm', rivals: 3, level: 'easy' }, store.get(PREF));
+const LIVE = '';     // set by the build for the copy that cannot connect: a link to the online version
+let me = 0, run = 0, match = null, view = 'setup', first = false;                 // match = {map, level, state}: what gets saved
+
+const paint = m => { const c = Object.fromEntries(m.continents.map(q => [q.id, q.color]));
+  $('bg').innerHTML = `<svg viewBox="-10 -10 ${m.viewBox[0] + 20} ${m.viewBox[1] + 20}" preserveAspectRatio="${m.viewBox[1] > m.viewBox[0] ? 'xMaxYMid' : 'xMidYMax'} meet" aria-hidden="true"><g fill="none" stroke="#6B9097" stroke-width="22" stroke-linejoin="round">${m.territories.map(t => `<path d="${t.path}"/>`).join('')}</g><g stroke="#16242B" stroke-width="3" stroke-linejoin="round">${m.territories.map(t => `<path d="${t.path}" fill="${c[t.continent]}"/>`).join('')}</g>${m.territories.filter(t => t.flag).map(t => { const [x, y] = t.cityAt || [t.cx, t.cy]; return `<circle cx="${x}" cy="${y}" r="22" fill="${t.flag}" stroke="#fff" stroke-width="6"/>`; }).join('')}</svg>`; };
+const seg = (key, items) => `<div class="seg">${items.map(([v, label, note]) => `<button data-set="${key}" data-v="${v}" aria-pressed="${String(pick[key]) === String(v)}">${label}${note ? `<small>${note}</small>` : ''}</button>`).join('')}</div>`;
+const R = DATA.rules, lim = n => (R.turnLimitByPlayers || {})[n] || R.turnLimit;
+function card() {
+  const saved = match && match.state.phase !== 'over';
+  $('card')._html = null; $('card').innerHTML = view === 'how' ? `<h2>How to play</h2><ul class="how">
+    <li><b>Goal:</b> every player has one capital. Take them all to win. After round ${R.turnLimit}, most points wins.</li></ul>
+    <ol class="three"><li><b>Build and move.</b> Buy troops and move them, in any order. Buying ends at your first attack.</li><li><b>Attack.</b> Drag an army onto an enemy. If it wins, it can go on and attack again.</li><li><b>Fortify.</b> Move troops to guard what you took. Then end your turn.</li></ol>
+    <ul class="how"><li><b>If you lose your capital</b> you are not out. You lose its income, but you can still buy troops on any land you own and take it back.</li>
+    <li><b>Cities</b> pay 2 and heal the troops in them. Other lands pay 1.</li>
+    <li><b>Limits:</b> up to ${DATA.troops.stack} troops on each land, and one must stay behind.</li>
+    <li><b>Oil:</b> each Tank burns 1 oil per attack, each Aircraft 1 per bombing.</li></ul><button class="go stick" data-go="${first ? 'start' : 'back'}">${first ? 'Start the match' : 'Got it'}</button>`
+  : `${saved ? `<button class="go" data-go="resume">Continue: round ${match.state.turn}, ${MAPS[match.map].name}</button>` : ''}
+    <fieldset><legend>Map</legend>${seg('map', Object.entries(MAPS).map(([k, m]) => [k, m.name, m.note]))}</fieldset>
+    <fieldset><legend>Rivals</legend>${seg('rivals', [[2, '2'], [3, '3'], [4, '4']])}</fieldset>
+    <fieldset><legend>Rivals play</legend>${seg('level', [['easy', 'Easy', 'Start here'], ['normal', 'Normal', 'Much tougher']])}</fieldset>
+    <button class="${saved ? 'alt' : 'go'}" data-go="new">Start new match</button>${window.Online ? '<button class="alt" data-go="online">Play with friends</button>' : LIVE}<button class="alt" data-go="how">How to play</button>`;
+  $('card').scrollTop = 0;
+}
+function home() { run++; me = 0; view = 'setup'; paint(MAPS[pick.map].data); card(); $('start').hidden = false; Sound.bed(false); }
+function result(s) {
+  const pts = Engine.points(s), rows = s.players.map((p, i) => ({ p, i, pts: pts[i], caps: DATA_MAP().territories.filter(t => t.capital && s.territories[t.id].owner === i).length, land: Object.values(s.territories).filter(t => t.owner === i).length })).sort((a, b) => (b.i === s.winner) - (a.i === s.winner) || b.pts - a.pts);
+  const won = s.winner === 0, w = s.players[s.winner].name, how = { capitals: 'took every capital', last: won ? 'are the last one standing' : 'is the last one standing', points: 'had the most points at the last round' }[s.reason] || '';
+  paint(DATA_MAP());
+  $('card')._html = null; $('card').innerHTML = `<h2>${won ? 'You won the war' : w + ' won the war'}</h2><p>${won ? 'You' : w} ${how}, in round ${s.turn}.</p>
+    <table><tr><th></th><th>Capitals</th><th>Land</th><th>Points</th></tr>${rows.map(r => `<tr><td><i class="dot" style="background:${r.p.color}"></i>${r.i === 0 ? '<b>You</b>' : r.p.name}</td><td>${r.caps}</td><td>${r.land}</td><td>${r.pts}</td></tr>`).join('')}</table>
+    <button class="go" data-go="home">New match</button><button class="alt" data-go="look">See the final map</button>`;
+  $('start').hidden = false; Feel.play({ type: won ? 'win' : 'loss', player: won ? 0 : s.winner }, null, { still: true });
+}
+/* the match map: only the players' home capitals are capitals, each in its founder's colour */
+let mapKey = '', mapNow = null;
+const DATA_MAP = () => { const k = match.map + match.homes.join(); if (k !== mapKey) { mapKey = k; const m = MAPS[match.map].data; mapNow = Object.assign({}, m, { territories: m.territories.map(t => { const p = match.homes.indexOf(t.id); return Object.assign({}, t, { capital: p >= 0 }, p >= 0 ? { founder: p, flag: WarUI.PALETTE[p] } : {}); }) }); } return mapNow; };
+const extra = () => `<div class="extra"><button data-go="sound">${Sound.muted ? 'Turn sound on' : 'Turn sound off'}</button><button data-go="${window.Online && Online.on ? 'netleave' : 'home'}">Leave match</button></div>`;
+/* sound: your own actions in full, rivals only when they touch you */
+let lastBuy = 0;
+function hear(ev) {
+  const say = (n, o) => Sound.play(n, o), unit = id => DATA.troops.units.find(u => u.id === id);
+  for (const e of ev) {
+    if (e.type === 'battle') Feel.play(Object.assign({}, e), null, { silent: true });     // only teaches Feel which troop is which
+    else if (e.type === 'buy' && e.player === me) { if (Date.now() - lastBuy > 150) say('buy'); lastBuy = Date.now(); }
+    else if (e.type === 'move' && e.player === me && e.troops[0]) say(Sound.move(unit(e.troops[0].unit)));
+    else if (e.type === 'turn' && e.player === me && e.turn > 1) setTimeout(() => say('turn'), 250);
+    else if (e.type === 'capture' && e.enemy === me) say('warning');
+  }
+}
+function begin(m) {
+  const id = ++run, live = () => id === run;                 // a match you left must not write into the next one
+  match = m; const old = $('game'), box = document.createElement('div'); box.id = 'game'; old.replaceWith(box); $('start').hidden = true; const map = DATA_MAP(), s = m.state;
+  Feel.setup({ troops: DATA.troops, map, me: 0, color: o => o == null ? null : s.players[o].color });
+  window.ui = WarUI.connect(box, Engine, s, { map, troops: DATA.troops, rules: s.data.rules, me: 0, extra,
+    bot: q => Bots.next(q, { level: m.level, style: STYLES[(q.player + m.salt) % 4], seed: m.salt }),
+    onState: q => { if (!live()) return; match.state = q; store.set(KEY, match); }, onEvents: ev => { if (live()) hear(ev); },
+    onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el),
+    onBattle: f => { if (f.winner === 'atk') Sound.play(DATA_MAP().territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); },
+    onOver: q => { if (!live()) return; match.state = q; store.set(KEY, match); setTimeout(() => { if (live()) result(q); }, 500); } });
+  Sound.bed(true);
+  if (s.player !== 0 && s.phase !== 'over') window.ui.cb.endTurn();      // left during a rival's turn: let them finish it
+}
+function fresh() {
+  const n = +pick.rivals + 1, seed = Math.floor(Math.random() * 1e9), rules = Object.assign({}, R, { capitalsToWin: n }), sets = DATA.starts[pick.map][n], homes = sets[seed % sets.length], m = MAPS[pick.map].data;
+  const state = Engine.newGame({ map: Object.assign({}, m, { territories: m.territories.map(t => Object.assign({}, t, { capital: homes.includes(t.id) })) }), troops: DATA.troops, rules, seed, players: NAMES.slice(0, n).map((name, i) => ({ name, color: WarUI.PALETTE[i], bot: i > 0 })) });
+  const seats = []; homes.forEach(id => { seats[state.territories[id].owner] = id; });
+  begin({ map: pick.map, homes: seats, level: pick.level, salt: seed % 1000, state });
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-go],[data-set]'); if (!b) return; Sound.play('tap');
+  if (b.dataset.set) { pick[b.dataset.set] = b.dataset.v; store.set(PREF, pick); if (b.dataset.set === 'map') paint(MAPS[pick.map].data); return card(); }
+  const go = b.dataset.go;
+  if (window.Online && Online.click(go, b)) return;
+  if (go === 'new') { if (pick.seen) fresh(); else { first = true; view = 'how'; card(); } } else if (go === 'start') { first = false; view = 'setup'; pick.seen = 1; store.set(PREF, pick); fresh(); } else if (go === 'resume') begin(match); else if (go === 'how') { view = 'how'; card(); } else if (go === 'back') { view = 'setup'; card(); }
+  else if (go === 'home') home(); else if (go === 'look') $('start').hidden = true;
+  else if (go === 'sound') { Sound.setMuted(!Sound.muted); b.textContent = Sound.muted ? 'Turn sound on' : 'Turn sound off'; if (!Sound.muted) Sound.bed(true); }
+});
+/* what online.js needs from this page */
+window.App = { $, store, pick, seg, paint, MAPS, R, hear, extra, home,
+  as(p) { me = p; }, card(html) { const c = $('card'), a = document.activeElement, id = a && c.contains(a) ? a.id : '', at = id ? a.selectionStart : 0; if (c._html !== html) { c._html = html; c.innerHTML = html; const n = id && $(id); if (n) { n.focus(); try { n.setSelectionRange(at, at); } catch (e) { /* not a text box */ } } } $('start').hidden = false; }, hide() { $('start').hidden = true; },
+  box() { run++; const box = document.createElement('div'); box.id = 'game'; $('game').replaceWith(box); return box; },
+  matchMap(name, homes, colors) { const m = MAPS[name].data; return Object.assign({}, m, { territories: m.territories.map(t => { const p = homes.indexOf(t.id); return Object.assign({}, t, { capital: p >= 0 }, p >= 0 ? { founder: p, flag: colors[p] } : {}); }) }); } };
+/* a saved match survives closing the page, and a new version of the page */
+const boot = d => { const m = d && d.match || store.get(KEY); try { if (m && m.state && m.homes && MAPS[m.map]) { Engine.legal(m.state); match = m; } } catch (e) { store.del(KEY); match = null; } home(); if (d && d.playing && match && match.state.phase !== 'over') begin(match); };
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ match, playing: $('start').hidden }));
+if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data);
+if (window.Online) Online.boot();
+}
+</script>
+</body>
+</html>

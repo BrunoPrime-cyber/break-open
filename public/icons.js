@@ -1,0 +1,170 @@
+/* icons.js - original silhouettes for the war table. Plain script, no build step.
+   Every drawing sits in a 24 x 24 box and uses currentColor, so one shape works on any plaque.
+   Icons.svg(id, {size, title, cls})  -> svg string
+   Icons.paths(id)                    -> inner markup, for use inside a bigger svg (the map badges)
+   Icons.emblem(n)                    -> inner markup of player shape n (second cue beside colour)
+   Icons.die(n)                       -> svg string of a die face
+   Icons.add(id, markup)              -> register a drawing for a troop id that arrives later */
+(function (root) {
+  'use strict';
+  const P = (d, extra) => `<path fill="currentColor" fill-rule="evenodd" d="${d}"${extra || ''}/>`;
+  const ring = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0z`;
+  const rrect = (x, y, w, h, r) => `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${-(w - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${-r}v${-(h - 2 * r)}a${r} ${r} 0 0 1 ${r} ${-r}z`;
+
+  const I = {
+    /* ---- troops ---- */
+    // rifleman: helmet, face, shoulders, rifle standing at the shoulder
+    INF: P('M4.6 10.6 5.7 9.6C5.7 5.4 8 2.6 11.2 2.6s5.5 2.8 5.5 7l1.1 1V12H4.6z' +
+           'M7 13.2h8.4c0 2.6-1.7 4.6-4.2 4.6S7 15.8 7 13.2z' +
+           'M2 22.4c0-3.4 2.2-5 5.3-5.2l3.9 2.6 3.9-2.6c3.1.2 5.3 1.8 5.3 5.2z' +
+           'M20 2h1.5v5h.9v7.2h-.9v2.3H20z'),
+    // rocket team: launcher across the shoulder, big warhead in front, flared tail behind
+    RKT: P('M.8 9.2 3.9 6l.9.9 11-4.4 1.2 3L6 9.9l.1 1.3-4.4.5z' +
+           'M16.4 1.6 19.6.6 23.4 2 21.2 5.4 18 6.6z' +
+           'M6.7 13.4C6.9 11 8.9 9.8 11.4 8.8c2.6-1 4.9.5 5.1 3.8l.8.8v1.2H6z' +
+           'M8 15.8h7.2c0 2-1.5 3.4-3.6 3.4S8 17.8 8 15.8z' +
+           'M3 23c0-2.7 1.9-4 4.7-4.2l3.9 2 3.9-2c2.8.2 4.7 1.5 4.7 4.2z'),
+    // tank: low hull, turret, long gun, road wheels
+    TNK: P('M6.3 10.6 7.6 6.7h6l1.5 1.1H23v1.9h-7.3l.5.9z' +
+           'M1.2 13.7l2.3-2.2h17l2.3 2.2z' +
+           rrect(1.2, 14.7, 21.6, 6.3, 3.15) + ring(5, 17.85, 1.35) + ring(9.7, 17.85, 1.35) + ring(14.3, 17.85, 1.35) + ring(19, 17.85, 1.35)),
+    // howitzer: long raised barrel, one big spoked wheel, trail leg dug into the ground
+    ART: P('M7.7 11.3 20.7 3.2l.7 1.1 1.2-.7 1 1.7-1.2.7.4.7L10.3 14.4z' +
+           ring(9.6, 16.3, 5.2) + ring(9.6, 16.3, 3.5)) +
+         P(ring(9.6, 16.3, 1.6) + 'M4.6 15.2 6 17 2 21.5H.4v-1.7z M6.2 6.6l3.6-1.9 2.2 3.9-3.5 2.1z'),
+    // aircraft from above, nose up
+    AIR: P('M12 .8c.9 0 1.7 2 1.7 4.6v3.2l9 5.7v2.3l-9-2.5v4.3l3.2 2.3v1.7L12 21.2l-4.9 1.2v-1.7l3.2-2.3v-4.3l-9 2.5v-2.3l9-5.7V5.4C10.3 2.8 11.1.8 12 .8z'),
+    // flak: two steep barrels with muzzle brakes on a cross-shaped mount
+    AA: P('M8.9 13.8 14.3 2.9l-.9-.45.75-1.5 3.2 1.6-.75 1.5-.8-.4-5.3 10.7z' +
+          'M13.3 15.2 18.2 5.4l-.9-.45.75-1.5 3.2 1.6-.75 1.5-.8-.4-4.9 9.9z' +
+          'M5.5 12.4h3.2l1 2.6h6.3c1.5 0 2.3 1.2 2.3 2.6H4.2z' +
+          'M1.4 18.7h21.2v2H20v1.9h-3.4v-1.9H7.4v1.9H4v-1.9H1.4z'),
+    /* ---- spares ---- */
+    // engineer: spade and spanner crossed
+    ENG: P('M18.9 1.3 22.7 5.1 21.3 6.5 20.2 6.3 12.9 13.6 10.4 11.1 17.7 3.8 17.5 2.7z' +
+           'M9.6 11.9 12.1 14.4 10.4 16.1C10.9 18.6 8.6 21.8 3 22.3 1.9 22.4 1.6 22.1 1.7 21 2.2 15.4 5.4 13.1 7.9 13.6z') +
+         P('M6.3 1.4C8.9 2 10.2 4.6 9.3 7l3 3-2.3 2.3-3-3C4.6 10.2 2 8.9 1.4 6.3l2.9 1.5 2.7-.8.8-2.7z' +
+           'M14 11.7l7.6 7.6c1.5 1.5-.8 3.8-2.3 2.3l-7.6-7.6z'),
+    // special forces: beret pulled to one side, masked face with an eye slit
+    SPC: P('M3.3 7.8C3.6 4 7.4 1.7 12.3 1.7c4.7 0 9.3 2 9.6 6 .1 1.5-1.2 2-2.6 1.5l-.6-.2c-4-1.3-8.7-1.2-12.9.2-1.6.5-2.6-.2-2.5-1.4z' +
+           'M6 10.5c3.8-1.2 8.2-1.2 12 0v3.7c0 3.3-2.6 5.9-6 5.9s-6-2.6-6-5.9z' + rrect(7.3, 11.8, 9.4, 2.5, 1.1) +
+           'M2.5 23c.2-2.6 1.5-3.7 4.3-4.2 1.3 1.7 3.1 2.6 5.2 2.6s3.9-.9 5.2-2.6c2.8.5 4.1 1.6 4.3 4.2z') +
+         P(ring(9.6, 13.05, .7) + ring(14.4, 13.05, .7)),
+    // mountain infantry: helmet with snow goggles pushed over the face, double-headed ice axe alongside
+    MTN: P('M3.4 10.3 4.4 9.3C4.4 5.2 6.6 2.5 9.7 2.5s5.3 2.7 5.3 6.8l1 1v1.1H3.4z' +
+           rrect(3.9, 12.2, 11.6, 3.5, 1.7) + 'M6.3 16.5h6.8c-.6 1.2-1.8 1.9-3.4 1.9s-2.8-.7-3.4-1.9z' +
+           'M1 23c0-3 1.7-4.3 4.5-4.5l4.2 2 4.2-2c2.8.2 4.5 1.5 4.5 4.5z' +
+           'M19.2 6.2h1.9V23l-.95 1-.95-1z M15.9 7.3C16.8 3.9 18.7 2.3 20.2 2.3s2.9 1.2 3.7 3.9c-1.3-.8-2.3-1-3.7-1-1.7 0-3 .7-4.3 2.1z') +
+         P(rrect(5.2, 13, 3.9, 1.9, .9) + rrect(10.3, 13, 3.9, 1.9, .9)),
+    // scout car: open top, raked windscreen, whip aerial with a pennant
+    REC: P('M3 1.6 8.2 3.4 4.3 5.2V11H3z' +
+           'M1 11h7.6l1 1.9h3.7L16 7.2h1.7L16.2 11l5.8 1.3c.7.2 1 .6 1 1.3v3.6h-1.7a3.6 3.6 0 0 0-7 0H9.7a3.6 3.6 0 0 0-7 0H1z' +
+           ring(6.2, 18.2, 2.7) + ring(6.2, 18.2, 1) + ring(17.8, 18.2, 2.7) + ring(17.8, 18.2, 1)),
+    // ship: long hull, stepped bridge, mast, gun fore
+    SHP: P('M.8 15.3h22.7c-.6 2.9-2 5-3.5 5.7H4.2C2.4 20.2 1.2 18.2.8 15.3z' +
+           'M5 14.2v-3.3h3.2V7.8h1.6V3.5h-2V2.2h2V.8h1.4v1.4h2v1.3h-2v4.3h2.6v3.1h1.7v3.3z' +
+           'M17 14.2v-2.7h1.2l5-1.9.5 1.3-3.5 1.3v2z'),
+
+    /* ---- resources ---- */
+    food: P('M11.2 23V9.5h1.6V23z' +
+            'M12 1c1.6 1.4 2.3 3.2 2.3 4.7S13.3 8.5 12 9.3c-1.3-.8-2.3-2.1-2.3-3.6S10.4 2.4 12 1z' +
+            'M13.3 13.2c.1-2.9 2-4.9 5.6-5.2.3 3.3-1.7 5.5-5.6 5.2zM10.7 13.2c-.1-2.9-2-4.9-5.6-5.2-.3 3.3 1.7 5.5 5.6 5.2z' +
+            'M13.3 18.8c.1-2.9 2-4.9 5.6-5.2.3 3.3-1.7 5.5-5.6 5.2zM10.7 18.8c-.1-2.9-2-4.9-5.6-5.2-.3 3.3 1.7 5.5 5.6 5.2z'),
+    // a steel girder end
+    steel: P('M2.5 5.2 7 2.5h14.5v3.3l-4 2.5h-2.3v7.5h2.3l4-2.5v3.6l-4.5 4.6H2.5v-5.2h4.7V8.9H2.5z'),
+    oil: P('M12 .9c3.9 5.2 7.3 9.3 7.3 13.7 0 4.6-3.2 8.2-7.3 8.2s-7.3-3.6-7.3-8.2C4.7 10.2 8.1 6.1 12 .9z' +
+           'M7.4 14.2c-.2 3.2 1.5 5.5 4.2 6v-1.9c-1.5-.4-2.5-1.9-2.4-4.1z'),
+    money: P('M12 2.2c5 0 9 1.5 9 3.5s-4 3.5-9 3.5-9-1.5-9-3.5 4-3.5 9-3.5z' +
+             'M3 8.3c1.7 1.5 5.1 2.3 9 2.3s7.3-.8 9-2.3v2.6c0 2-4 3.5-9 3.5s-9-1.5-9-3.5z' +
+             'M3 13.5c1.7 1.5 5.1 2.3 9 2.3s7.3-.8 9-2.3v2.4c0 2-4 3.5-9 3.5s-9-1.5-9-3.5z' +
+             'M3 18.5c1.7 1.5 5.1 2.3 9 2.3s7.3-.8 9-2.3c0 2.8-4 4.5-9 4.5s-9-1.7-9-4.5z'),
+
+    /* ---- markers ---- */
+    // capital: the ground plan of a star fort
+    capital: P('M12 .7 14.9 6.3 21.7 4.9 20 11.6 23.5 16.6 16.9 17.7 12 23.3 7.1 17.7 .5 16.6 4 11.6 2.3 4.9 9.1 6.3z' +
+               'M12 7.6 8.2 10.4 9.7 14.9h4.6l1.5-4.5z'),
+    dugin: P(rrect(.8, 15.5, 7, 5, 2) + rrect(8.5, 15.5, 7, 5, 2) + rrect(16.2, 15.5, 7, 5, 2) + rrect(4.6, 9.7, 7, 5, 2) + rrect(12.4, 9.7, 7, 5, 2) + rrect(8.5, 3.9, 7, 5, 2)),
+    damaged: P('M3 2.5h9.8L10.3 8l3.4 2.4-3.6 4.4 2 6.7C6.2 20 3 16.2 3 11z' + 'M15.3 2.5H21V11c0 4.6-2.5 8-6.9 10l-1.5-5.5 4.3-5.6-3.8-2.5z'),
+    rank1: P('M12 7.5 21.5 15v4.2L12 11.9 2.5 19.2V15z'),
+    rank2: P('M12 2.7 21.5 10v4.1L12 7 2.5 14.1V10z' + 'M12 10.7 21.5 18v4.1L12 15l-9.5 7.1V18z'),
+    // cut off: a supply chain pulled apart
+    cutoff: P('M9.8 8.2 7.3 5.7a3.5 3.5 0 0 0-5 5l3.2 3.2 1.8-1.8-3.2-3.2a1 1 0 0 1 1.4-1.4L8 10z' +
+              'M14.2 15.8l2.5 2.5a3.5 3.5 0 0 0 5-5l-3.2-3.2-1.8 1.8 3.2 3.2a1 1 0 0 1-1.4 1.4L16 14z' +
+              'M13.2 1.5h2.3l-.6 5h-2z M8.5 22.5h2.3l.3-5h-2z M17 7.5l4.5-3.7 1 1.7-4.3 3.4z M7 16.5l-4.5 3.7-1-1.7 4.3-3.4z'),
+
+    /* ---- terrain ---- */
+    open: P('M1 19.5c3.5-1.6 7.3-2.2 11-2.2s7.5.6 11 2.2V22H1z' +
+            'M5.4 15.5 3.2 9.7l3 3.6.8-6.6 1.1 6.7 2.6-3.2-1.9 5z M14.3 15.2l-1.7-4.7 2.5 2.8.6-5.3 1 5.3 2.3-2.7-1.5 4.7z'),
+    city: P('M1.5 22V10.5h5.7V22z M8.5 22V2.5L15 5v17z M16.3 22v-9.5h6.2V22z' +
+            'M3.3 12.7v2h2v-2z M3.3 16.7v2h2v-2z M10.3 6.7v2.1h2.9V6.7z M10.3 11v2.1h2.9V11z M10.3 15.3v2.1h2.9v-2.1z M18.3 14.7v2h2.3v-2z'),
+    mountain: P('M.5 21.5 8.7 5l4 7.8L15.3 8.6l8.2 12.9z M8.7 9 6.3 13.9l2 -.9 1.3 1.7 1.5-1.2z'),
+
+    /* ---- controls ---- */
+    move: P('M2 10.2h11V5.2l9 6.8-9 6.8v-5H2z'),
+    attack: P('M12 .8 14.2 7l5.7-3.2-2.6 6 6 2.2-6 2.2 2.6 6L14.2 17 12 23.2 9.8 17l-5.7 3.2 2.6-6L.7 12l6-2.2-2.6-6L9.8 7z'),
+    strike: P(ring(12, 12, 8.2) + ring(12, 12, 6) + ring(12, 12, 2) + 'M11 .8h2v5h-2z M11 18.2h2v5h-2z M.8 11h5v2h-5z M18.2 11h5v2h-5z'),
+    close: P('M4.2 6.3 6.3 4.2 12 9.9l5.7-5.7 2.1 2.1L14.1 12l5.7 5.7-2.1 2.1L12 14.1l-5.7 5.7-2.1-2.1L9.9 12z'),
+    plus: P('M10.5 3.5h3v7h7v3h-7v7h-3v-7h-7v-3h7z'),
+    minus: P('M3.5 10.5h17v3h-17z'),
+    check: P('M2.8 12.7 5 10.3l4.7 4.4L18.8 4.6l2.4 2.1L9.9 19.3z'),
+    guide: P('M2 3.5h7.7v7.7H2z M14.3 3.5H22v7.7h-7.7z M2 14h7.7v7.7H2z M14.3 14H22v7.7h-7.7z M4.2 5.7v3.3h3.3V5.7z M16.5 16.2v3.3h3.3v-3.3z'),
+    buy: P('M2 4.5h12.5v3H5v11h11v-6h3v9H2z M17.3 1h2.7v4H24v2.7h-4v4h-2.7v-4h-4V5h4z'),
+    map: P('M1.5 5 8 2.5v16.6L1.5 21.5z M9.3 2.5l5.5 2.5v16.5l-5.5-2.4z M16.1 5l6.4-2.5V19l-6.4 2.5z'),
+    trade: P('M2 7.2h12V3.5l7 5.2-7 5.2V10H2z M22 14.5H10v-2.3l-7.5 4.9 7.5 5.4v-4.5h12z'),
+    end: P('M3 3h3v18H3z M8 4.5l13 7.5-13 7.5z'),
+    skip: P('M2.5 4.5 11 12l-8.5 7.5z M11 4.5l8.5 7.5-8.5 7.5z M19.5 4.5H22v15h-2.5z'),
+    pause: P('M5 3.5h5v17H5z M14 3.5h5v17h-5z'),
+    play: P('M5 2.5 21 12 5 21.5z'),
+    up: P('M12 4 21 15.5h-5.5V20h-7v-4.5H3z'),
+    down: P('M12 20 3 8.5h5.5V4h7v4.5H21z'),
+    // any troop without its own drawing: a plain pennant on a stand
+    special: P('M10.2 1.5h3.6v6.9l6-3.5 1.8 3.1-6 3.5 6 3.5-1.8 3.1-6-3.5v6.9h-3.6v-6.9l-6 3.5-1.8-3.1 6-3.5-6-3.5L4.200 4.9l6 3.5z'),
+    unknown: P('M6 1.5h2.2v1.7L20.5 7.7 8.2 12.2v6.3H15l2.5 4H2l2-4h2z')
+  };
+
+  /* Player shapes. Colour is the first cue, the shape is the second, the border pattern on the map is the third. */
+  const EMBLEMS = [
+    P('M12 2.5 22.5 21h-21z'),
+    P(ring(12, 12, 9.5) + ring(12, 12, 4)),
+    P('M12 .8 23.2 12 12 23.2.8 12z'),
+    P('M3 3h18v18H3z M9.5 3v18h5V3z'),
+    P('M8.3 2h7.4v6.3H22v7.4h-6.3V22H8.3v-6.3H2V8.3h6.3z'),
+    P('M12 1.5 22.5 9 18.5 21.5h-13L1.5 9z')
+  ];
+
+  const PIPS = { 1: [[12, 12]], 2: [[7, 7], [17, 17]], 3: [[6.5, 6.5], [12, 12], [17.5, 17.5]], 4: [[7, 7], [17, 7], [7, 17], [17, 17]],
+    5: [[6.5, 6.5], [17.5, 6.5], [12, 12], [6.5, 17.5], [17.5, 17.5]], 6: [[7, 5.8], [17, 5.8], [7, 12], [17, 12], [7, 18.2], [17, 18.2]] };
+
+  /* Other names seen in the troop drafts. Remove or extend freely; anything unknown gets the pennant. */
+  const ALIAS = { AT: 'RKT', CMD: 'SPC', COM: 'SPC', RAI: 'REC' };
+  for (const a in ALIAS) if (!I[a]) I[a] = I[ALIAS[a]];
+
+  const Icons = {
+    has: id => Object.prototype.hasOwnProperty.call(I, id),
+    paths: id => I[id] || I.unknown,
+    ids: () => Object.keys(I),
+    add(id, markup) { I[id] = markup; },
+    svg(id, o) {
+      o = o || {};
+      const s = o.size || 24;
+      const a = o.title ? `role="img" aria-label="${o.title}"` : 'aria-hidden="true"';
+      return `<svg class="ic ${o.cls || ''}" viewBox="0 0 24 24" width="${s}" height="${s}" ${a}>${Icons.paths(id)}</svg>`;
+    },
+    emblem: n => EMBLEMS[((n % EMBLEMS.length) + EMBLEMS.length) % EMBLEMS.length],
+    emblemSvg(n, size, cls) { return `<svg class="ic em ${cls || ''}" viewBox="0 0 24 24" width="${size || 16}" height="${size || 16}" aria-hidden="true">${Icons.emblem(n)}</svg>`; },
+    die(n, size, cls) {
+      return `<svg class="die ${cls || ''}" viewBox="0 0 24 24" width="${size || 26}" height="${size || 26}" role="img" aria-label="rolled ${n}"><rect class="die-face" x="1.2" y="1.2" width="21.6" height="21.6" rx="4"/>` +
+        (PIPS[n] || []).map(p => `<circle class="die-pip" cx="${p[0]}" cy="${p[1]}" r="2.15"/>`).join('') + '</svg>';
+    }
+  };
+  root.Icons = Icons;
+  if (typeof module !== 'undefined' && module.exports) module.exports = Icons;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* paratrooper: open canopy, lines, soldier below.  strike: a shell burst. */
+(function (I) {
+  const P = d => `<path fill="currentColor" fill-rule="evenodd" d="${d}"/>`;
+  I.add('PAR', P('M12 1C6 1 1.8 4.6 1.4 9.6c1-.9 2.5-1.1 3.7-.3 1.1-1 2.7-1.1 3.9-.2.9-.7 2.1-.9 3-.9s2.1.2 3 .9c1.2-.9 2.8-.8 3.9.2 1.2-.8 2.7-.6 3.7.3C22.200 4.600 18 1 12 1z') +
+    '<path fill="none" stroke="currentColor" stroke-width="1.3" d="M2.600 10 9.900 16.500M8.300 10l2.200 5M15.700 10l-2.200 5M21.400 10l-7.300 6.500"/>' + P('M12 13.200a2.100 2.100 0 1 1 0 4.200 2.100 2.100 0 0 1 0-4.200zM9.200 18h5.600l.6 3.200h-1.700l-.3 2.300h-2.800l-.3-2.300H8.600z'));
+  I.add('strike', P('M12 1.500l2 5.600 5.200-3-2.600 5.300 5.900 1.500-5.700 2 3.200 5.100-5.500-2.400L12 22l-2.500-6.400L4 18l3.200-5.100-5.700-2 5.900-1.500L4.800 4.100l5.200 3z'));
+})(window.Icons);

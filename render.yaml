@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: awasim
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: SAVE_KEY # seals the matches kept on the phones, so they survive a restart
+        generateValue: true
