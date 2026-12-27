@@ -134,6 +134,7 @@ function begin(m) {
   window.ui = WarUI.connect(box, Engine, s, { map, troops: DATA.troops, rules: s.data.rules, me: 0, extra,
     tips, bot: q => Bots.next(q, { level: m.level, style: STYLES[(q.player + m.salt) % 4], seed: m.salt }),
     onState: q => { if (!live()) return; match.state = q; store.set(KEY, match); }, onEvents: ev => { if (live()) hear(ev); },
+    onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el),
     onBattle: f => { if (f.winner === 'atk') Sound.play(DATA_MAP().territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); },
     onOver: q => { if (!live()) return; match.state = q; store.set(KEY, match); setTimeout(() => { if (live()) result(q); }, 500); } });
   Sound.bed(true);

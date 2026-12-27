@@ -77,7 +77,7 @@
       data = { map: slim, troops: DATA.troops, rules: Object.assign({}, DATA.rules, { capitalsToWin: g.homes.length }) }; full(m); A.as(me); A.hide();
       Feel.setup({ troops: DATA.troops, map, me, color: o => o == null ? null : colors[o] });
       ui = root.ui = WarUI.follow(box, Engine, m, { map, troops: DATA.troops, rules: data.rules, me, extra: A.extra, tips: A.tips, send: a => net.send(a), onEvents: A.hear,
-        onBattle: f => { if (f.winner === 'atk' && f.kind !== 'strike') Sound.play(map.territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); }, onOver: s => { over = s; setTimeout(() => result(), 700); } });
+        onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el), onBattle: f => { if (f.winner === 'atk' && f.kind !== 'strike') Sound.play(map.territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); }, onOver: s => { over = s; setTimeout(() => result(), 700); } });
       Sound.bed(true);
       if (g.state.phase === 'over') { over = g.state; result(); }
       else ui.toast(g.state.turn === 1 && g.waiting.includes(me) ? 'You start. Good luck!' : g.waiting.includes(me) ? 'Your turn' : `${g.state.players[g.state.player].name} is playing`);
