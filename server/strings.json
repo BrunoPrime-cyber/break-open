@@ -23,5 +23,17 @@
   "err.online.tooBig": "That message is too big.",
   "err.online.tooFast": "Too many tries. Wait a minute.",
   "err.online.yourTurn": "It is not your turn.",
-  "err.online.noUndo": "That can no longer be taken back."
+  "err.online.noUndo": "That can no longer be taken back.",
+  "err.truce.holds": "You have a truce with {player}. Rounds left: {n}. Break it first to attack.",
+  "err.truce.off": "There are no truces in this match.",
+  "err.truce.out": "{player} is out of the match.",
+  "err.truce.two": "Only two players are left, so there can be no truce.",
+  "err.truce.capitals": "The two of you hold every capital, so there can be no truce.",
+  "err.truce.phase": "You can offer a truce only in step 1, Build and move.",
+  "err.truce.already": "You already have a truce with {player}.",
+  "err.truce.open": "{player} has not answered your offer yet.",
+  "err.truce.theirs": "{player} has offered you a truce. Answer that one.",
+  "err.truce.noOffer": "{player} has no open offer for you.",
+  "err.truce.none": "You have no truce with {player}.",
+  "err.truce.late": "Your attacks are over this turn. You can break the truce on your next turn."
 }
