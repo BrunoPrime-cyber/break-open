@@ -20,7 +20,7 @@
     click(go, b) {
       if (go === 'back' && Online.on && last && last.room.status === 'lobby') { lobby(last); return true; }
       if (b.dataset.net) { set(b.dataset.net, b.dataset.v); return true; }
-      const f = { online: () => { note = ''; door(); }, create, join, share, netstart: () => room('start'), netagain: () => room('again'), netleave: () => leave(b), netfree: () => room('free', { seat: b.dataset.seat }), netlook: () => A.hide() }[go];
+      const f = { online: () => { note = ''; door(); }, create, join, share, netstart: () => room('start'), netagain: rematch, netleave: () => leave(b), netfree: () => room('free', { seat: b.dataset.seat }), netlook: () => { looking = true; A.hide(); } }[go];
       if (!f) return false; f(); return true;
     }
   };
@@ -69,15 +69,16 @@
   /* ---------- messages from the server ---------- */
   function seen(m) {
     const was = last; last = m; Online.on = true; banner('');
-    if (m.room.status === 'lobby' || !m.game) { if (ui) { ui.end(); ui = null; A.box(); } matchNo = -1; over = null; return lobby(m); }
+    if (m.room.status === 'lobby' || !m.game) { if (!over || !final || next) return enterRoom(m); if (looking && was && was.room.status !== 'lobby') ui.toast('The room is open again', { label: 'Play again', run: rematch }); return result(); }
     const g = m.game, me = m.me.player;
     if (matchNo !== m.room.matchNo || !ui) {
-      matchNo = m.room.matchNo; over = null; if (ui) ui.end(); const box = A.box(), colors = g.state.players.map(p => p.color), map = A.matchMap(g.map, g.homes, colors);
+      matchNo = m.room.matchNo; over = final = null; looking = next = false; if (ui) ui.end(); const box = A.box(), colors = g.state.players.map(p => p.color), map = A.matchMap(g.map, g.homes, colors);
       const slim = Object.assign({}, map, { territories: map.territories.map(t => { const c = Object.assign({}, t); delete c.path; return c; }) });
       data = { map: slim, troops: DATA.troops, rules: Object.assign({}, DATA.rules, { capitalsToWin: g.homes.length }) }; full(m); A.as(me); A.hide();
       Feel.setup({ troops: DATA.troops, map, me, color: o => o == null ? null : colors[o] });
       ui = root.ui = WarUI.follow(box, Engine, m, { map, troops: DATA.troops, rules: data.rules, me, extra: A.extra, tips: A.tips, send: a => net.send(a), onEvents: A.hear,
-        onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el), onBattle: f => { if (f.winner === 'atk' && f.kind !== 'strike') Sound.play(map.territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); }, onOver: s => { over = s; setTimeout(() => result(), 700); } });
+        onRound: (r, el) => Feel.play(Object.assign({ type: 'round' }, r), el), onBattle: f => { if (f.winner === 'atk' && f.kind !== 'strike') Sound.play(map.territories.find(t => t.id === f.to).capital ? 'capital' : 'capture'); }, onOver: s => { over = s; looking = false; setTimeout(() => result(), 700); },
+        putAway: { was: t => A.store.get('breakopen.recap') === [m.room.code, matchNo, t].join(), now: t => A.store.set('breakopen.recap', [m.room.code, matchNo, t].join()) } });
       Sound.bed(true);
       if (g.state.phase === 'over') { over = g.state; result(); }
       else ui.toast(g.state.turn === 1 && g.waiting.includes(me) ? 'You start. Good luck!' : g.waiting.includes(me) ? 'Your turn' : `${g.state.players[g.state.player].name} is playing`);
@@ -87,16 +88,20 @@
     if (m.room.fault) banner(m.room.fault);
   }
   let data = null; const full = m => { m.game.state.data = data; m.game.state.rng = 0; };   // the board and the rules never travel: the page has them
+  /* The end: the same screen as offline. It stays until this player has seen enough, even when somebody has opened the room for the next match. */
+  let final = null, looking = false, next = false;        // final = {html, won, me}: made once, because the match itself is gone when the room is open again
   function result() {
-    const s = over; if (!s || !last || !last.game) return; const me = last.me.player, pts = Engine.points(s), won = s.winner === me, w = s.players[s.winner].name;
-    const rows = s.players.map((p, i) => ({ p, i, pts: pts[i], caps: data.map.territories.filter(t => t.capital && s.territories[t.id].owner === i).length, land: Object.values(s.territories).filter(t => t.owner === i).length })).sort((a, b) => (b.i === s.winner) - (a.i === s.winner) || b.pts - a.pts);
-    const how = { capitals: 'took every capital', last: won ? 'are the last one standing' : 'is the last one standing', points: 'had the most points at the last round' }[s.reason] || '';
-    A.card(`<h2>${won ? 'You won the war' : esc(w) + ' won the war'}</h2><p>${won ? 'You' : esc(w)} ${how}, in round ${s.turn}.</p><table><tr><th></th><th>Capitals</th><th>Land</th><th>Points</th></tr>${rows.map(r => `<tr><td><i class="dot" style="background:${esc(r.p.color)}"></i>${r.i === me ? '<b>You</b>' : esc(r.p.name)}</td><td>${r.caps}</td><td>${r.land}</td><td>${r.pts}</td></tr>`).join('')}</table>
-      ${last.me.host ? '<button class="go" data-go="netagain">Play again with the same friends</button>' : '<p>The host can start another match.</p>'}<button class="alt" data-go="netlook">See the final map</button><button class="alt" data-go="netleave">Leave room</button>`);
-    if (!result.done || result.done !== matchNo) { result.done = matchNo; Feel.play({ type: won ? 'win' : 'loss', player: won ? me : s.winner }, null, { still: true }); }
+    const s = over; if (!s || !last || looking) return;
+    if (!final) { const me = last.me.player; final = { me, won: s.winner === me, html: WarUI.ending(Engine, s, { map: data.map, troops: DATA.troops, rules: data.rules, me }) }; }
+    const open = last.room.status === 'lobby', here = last.room.seats.filter(p => !p.bot).length;
+    A.card(`${final.html}${open ? '<p><b>The room is open again</b> for the next match.</p>' : ''}<p class="msg">${esc(note)}</p><button class="go stick" data-go="netagain">Play again<small>${here > 1 ? `Same room, same ${here === 2 ? 'friend' : 'friends'}` : 'Same room'}</small></button><div class="two"><button class="alt" data-go="netlook">See the final map</button><button class="alt" data-go="netleave">Leave room</button></div>`);
+    if (!result.done || result.done !== matchNo) { result.done = matchNo; Feel.play({ type: final.won ? 'win' : 'loss', player: final.won ? final.me : s.winner }, null, { still: true }); }
   }
+  /* anybody may open the room again; whoever comes later walks in */
+  async function rematch() { if (last && last.room.status === 'lobby') return enterRoom(last); next = true; await room('again'); if (note) { next = false; result(); } }
+  function enterRoom(m) { if (ui) { ui.end(); ui = null; A.box(); } matchNo = -1; over = final = null; looking = next = false; lobby(m); }
   function gone(text) {
-    Online.on = false; last = null; matchNo = -1; over = null; banner(''); if (ui) { ui.end(); ui = null; } A.box(); Sound.bed(false); note = text; code = '';
+    Online.on = false; last = null; matchNo = -1; over = final = null; looking = next = false; banner(''); if (ui) { ui.end(); ui = null; } A.box(); Sound.bed(false); note = text; code = '';
     if (location.search) history.replaceState(null, '', location.pathname); if (text) door(); else A.home();
   }
   let late = 0;
