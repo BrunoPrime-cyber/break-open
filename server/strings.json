@@ -35,5 +35,14 @@
   "err.truce.theirs": "{player} has offered you a truce. Answer that one.",
   "err.truce.noOffer": "{player} has no open offer for you.",
   "err.truce.none": "You have no truce with {player}.",
-  "err.truce.late": "Your attacks are over this turn. You can break the truce on your next turn."
+  "err.truce.late": "Your attacks are over this turn. You can break the truce on your next turn.",
+  "err.power.off": "There are no powers in this match.",
+  "err.power.early": "You can use a power from round {n}.",
+  "err.power.used": "You have used your power. It works once per match.",
+  "err.power.late": "Your attacks are over this turn. You can use this on your next turn.",
+  "err.power.rival": "Choose a land of a rival.",
+  "err.power.yours": "Choose a land of yours.",
+  "err.power.room": "{territory} has no room for {n} more troops.",
+  "err.power.last": "Only one hurt troop is left in {territory}, and the last one always survives.",
+  "err.power.healthy": "All your troops are at full health already."
 }

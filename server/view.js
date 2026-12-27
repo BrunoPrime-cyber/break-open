@@ -2,10 +2,10 @@
 // What one player may know. Fields are allowed one by one: anything new in the engine stays on the server until it is added here.
 // Which troops are hidden is decided by engine.view; this file adds other players' resources, the events and the dice.
 
-const SHOWN = ['v', 'turn', 'player', 'phase', 'winner', 'reason', 'points', 'truces'];
+const SHOWN = ['v', 'turn', 'player', 'phase', 'winner', 'reason', 'points', 'truces', 'powers'];
 const HANDLED = ['players', 'territories', 'opening', 'buildAt', 'data', 'rng', 'seed', 'nextId']; // treated below, or never sent
 const EVENT = ['type', 'player', 'turn', 'phase', 'at', 'from', 'to', 'troop', 'unit', 'troops', 'kind', 'enemy', 'terrain', 'attackers', 'defenders', 'winner', 'outcome',
-  'round', 'hits', 'burned', 'heals', 'healed', 'by', 'hp', 'rank', 'name', 'side', 'reason', 'capital', 'continent', 'points', 'left'];
+  'round', 'hits', 'burned', 'heals', 'healed', 'by', 'hp', 'rank', 'name', 'side', 'reason', 'capital', 'continent', 'points', 'left', 'power', 'need'];
 const OWN_ONLY = ['income', 'upkeep', 'trade']; // events that tell what someone has in stock
 const BETWEEN = ['offer', 'refuse', 'lapse']; // truce news for the two players concerned; that a truce is made, broken or over is told to everyone
 
@@ -48,7 +48,7 @@ module.exports = function makeView(engine) {
       for (const k of ['troops', 'healed', 'attackers', 'defenders']) {
         if (!Array.isArray(c[k])) continue;
         const left = c[k].filter(open);
-        if (c[k].length && !left.length && e.type !== 'capture') gone = true;
+        if (c[k].length && !left.length && e.type !== 'capture' && e.type !== 'power') gone = true;
         c[k] = left;
       }
       if (!gone) out.push(c);

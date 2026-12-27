@@ -141,10 +141,10 @@
       ${M.scenery ? `<path class="scenery${M.peaks ? ' rock' : ''}" d="${M.scenery}"/>` : ''}
       <g class="lands">${groups.map(g => `<g><path class="rim" d="${g.map(t => t.path).join('')}"/>${g.map(t => `<g class="land" data-t="${t.id}" role="button" tabindex="0" aria-label="${esc(t.name)}"><path class="ground" d="${t.path}"/><g class="relief"></g><path class="band" d="${t.path}" clip-path="url(#cp-${t.id})"/><path class="edge" d="${t.path}"/><path class="shade" d="${t.path}"/><path class="wax" d="${t.path}"/></g>`).join('')}</g>`).join('')}</g>
       ${M.rivers ? `<path class="river case" d="${M.rivers}"/><path class="river" d="${M.rivers}"/>` : ''}${M.peaks ? `<path class="peaks" d="${M.peaks}"/><path class="peaks dark" d="${shade}"/>` : ''}<path class="lanes" d="${lanes}"/>
-      <g class="names"></g><g class="badges"></g><g class="caps"></g><g class="chips"></g></g>`;
+      <g class="names"></g><g class="badges"></g><g class="caps"></g><g class="chips"></g><g class="marks"></g></g>`;
     host.appendChild(svg);
     const overlay = document.createElementNS(NS, 'svg'); overlay.setAttribute('class', 'orders'); host.appendChild(overlay);   // arrows live on their own light layer
-    const $ = s => svg.querySelector(s), world = $('.world'), gB = $('.badges'), gN = $('.names'), gK = $('.caps'), gC = $('.chips');
+    const $ = s => svg.querySelector(s), world = $('.world'), gB = $('.badges'), gN = $('.names'), gK = $('.caps'), gC = $('.chips'), gM = $('.marks');
     const mk = (tag, cls, into) => { const e = document.createElementNS(NS, tag); e.setAttribute('class', cls); into.appendChild(e); return e; };
     const land = {}, badge = {}, label = {}, cap = {}, box = {}; svg.querySelectorAll('.land').forEach(g => { land[g.dataset.t] = g; });
     T.forEach(t => { badge[t.id] = mk('g', 'badge', gB); badge[t.id].setAttribute('data-b', t.id); label[t.id] = mk('text', 'nm', gN); label[t.id].textContent = t.name; box[t.id] = land[t.id].querySelector('.ground').getBBox();
@@ -223,7 +223,7 @@
       const first = t => (data[t.id].mine ? 4 : 0) + (t.capital ? 2 : 0) + Math.min(1, box[t.id].width / 1e4);
       live.slice().sort((a, b) => first(b) - first(a)).forEach(t => { const w = wide[t.id], h = size[t.id][1], y = t.cy * k, spot = [y + h / 2 + 12.5, y - h / 2 - 9].find(c => { const b = rect(t.cx * k, c, w, 14); return !taken.some(q => hitBox(b, q, 1)); }), n = label[t.id];
         const show2 = spot != null && box[t.id].width * k > w * .62; n.style.display = show2 ? '' : 'none'; if (show2) { taken.push(rect(t.cx * k, spot, w, 14)); place(n, t.cx, t.cy); n.setAttribute('y', (spot - y + 4.5).toFixed(1)); } });
-      if (chipsNow) chips(chipsNow);
+      if (chipsNow) chips(chipsNow); if (marksNow.length) marks(marksNow);
     }
     const ic = (id, x, y, s, cls) => `<g transform="translate(${x} ${y}) scale(${s / 24})" class="${cls || ''}">${Icons.paths(id)}</g>`;
     function drawBadge(t, L) {
@@ -251,6 +251,12 @@
       gC.innerHTML = items.map(c => { const tight = level[c.id] < 2.5 || nn[c.id] * drawn.k < 74, war = c.kind === 'attack', icon = !tight || !war, text = !tight || war, w = tight ? (war ? 18 + c.text.length * 8.6 : 40) : Math.max(54, 34 + c.text.length * 8.6), y = size[c.id][1] / 2 + (tight ? 10 : 13), hw = Math.max(46, w + 8); label[c.id].classList.add('off');
         return `<g class="chip ${c.kind}" data-c="${c.id}" role="button" tabindex="0" aria-label="${esc(c.say)}"><rect class="hit" x="${-hw / 2}" y="${y - 14}" width="${hw}" height="46"/><rect class="pill" x="${-w / 2}" y="${y - 7}" width="${w}" height="27" rx="13.5"/>${icon ? `<g transform="translate(${text ? -w / 2 + 8 : -7} ${y - .5}) scale(${14 / 24})">${Icons.paths(c.kind)}</g>` : ''}${text ? `<text x="${icon ? 9 : 0}" y="${y + 11.5}">${esc(c.text)}</text>` : ''}</g>`; }).join('');
       gC.querySelectorAll('.chip').forEach(c => place(c, by[c.dataset.c].cx, by[c.dataset.c].cy));
+    }
+    /* where a commander power struck: a ring that beats and a small flag in the colour of whoever used it. [{id, icon, text, vars}], [] takes them away */
+    let marksNow = [];
+    function marks(items) {
+      marksNow = items; gM.innerHTML = items.map(m => { const [bw, bh] = size[m.id], w = 25 + m.text.length * 9, y = -bh / 2 - 25; return `<g class="mark" data-m="${m.id}" style="${m.vars}"><circle class="beat" r="${Math.max(bw, bh) / 2 + 8}"/><path class="pole" d="M0 ${y + 20}l-6 0 6 8 6-8z"/><rect class="pill" x="${-w / 2}" y="${y}" width="${w}" height="22" rx="3"/><g transform="translate(${-w / 2 + 5} ${y + 4}) scale(${14 / 24})">${Icons.paths(m.icon)}</g><text x="${9.5}" y="${y + 16}">${esc(m.text)}</text></g>`; }).join('');
+      gM.querySelectorAll('.mark').forEach(m => place(m, by[m.dataset.m].cx, by[m.dataset.m].cy));
     }
     function arrow(x1, y1, x2, y2, color) {   // map coordinates, drawn in screen pixels
       arrowNow = [x1, y1, x2, y2, color]; [x1, x2] = [x1, x2].map(q => q * v.k + v.x); [y1, y2] = [y1, y2].map(q => q * v.k + v.y);
@@ -302,7 +308,7 @@
     svg.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const c = e.target.closest('.chip'), g = e.target.closest('.land'); if (c) o.onChip(c.dataset.c); else if (g) o.onTap(g.dataset.t); e.preventDefault(); });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measureNames(); if (drawn.k) layout(); });
 
-    return { svg, update, select, chips, fitAll, showOrder, clearArrow, show, settle, view: v, tall, zoomed: () => v.k > fitK() * 1.12,
+    return { svg, update, select, chips, marks, fitAll, fitOver(px) { fitAll(); extra = px; }, showOrder, clearArrow, show, settle, view: v, tall, zoomed: () => v.k > fitK() * 1.12,
       setInset(i) { inset = i; measure(); clampTo(v); commit(); }, home(ids) { show(ids, 0); }, link(a, b) { arrow(...ends(by[a], by[b])); },
       /* a tall map fits a phone whole, so it opens whole; a wide one opens on the player's own land */
       open(ids) { if (tall) { const k = fitK(); Object.assign(v, clampTo({ k, x: (vw - W * k) / 2, y: inset.top + (vh - inset.top - inset.bottom - H * k) / 2 })); commit(); said(); } else show(ids, 0); },
@@ -323,13 +329,14 @@
     const mine = book.mine(), can = mine && book.legal && book.legal.buy, n = o.ready;
     const ph = book.state.phase, at = !mine ? -1 : ph === 'fortify' ? 2 : ph === 'war' ? 1 : 0, names = ['Build and move', 'Attack', 'Fortify'], playing = READ.current(book.state) === book.me ? 'A bot ends your turn' : esc(book.name(READ.current(book.state))) + ' is playing';
     const caps = book.map.territories.filter(t => t.capital), home = caps.find(t => t.founder === book.me), without = home && !caps.some(t => book.land(t.id).owner === book.me);
-    const hint = book.over ? 'The match is over.' : !mine ? (READ.players(book.state)[book.me].alive === false ? 'You are out: no land left. ' : '') + playing + '.' : without && at < 2 ? `Your capital ${esc(home.name)} is lost, but you are still in. Raise an army and take it back.` : at === 0 ? (o.attacks ? 'Buy and move in any order. To attack, drag an army onto a land next to it.' : 'Buy troops, and move your army to the edge of your land. You attack from there.') : at === 1 ? (o.attacks ? 'Your armies can attack again and again. Press Fortify when you are done.' : 'No more attacks possible. Press Fortify.') : 'Move troops up to 2 lands to guard what you took. Each moves once.';
+    const hint = book.over ? 'The match is over.' : !mine ? (READ.players(book.state)[book.me].alive === false ? 'You are out: no land left. ' : '') + playing + '.' : without && at < 2 ? `Your capital ${esc(home.name)} is lost, but you are still in. Raise an army and take it back.` : o.newPower ? 'New: your one power is ready. Tap Power to see what it can do.' : at === 0 ? (o.attacks ? 'Buy and move in any order. To attack, drag an army onto a land next to it.' : 'Buy troops, and move your army to the edge of your land. You attack from there.') : at === 1 ? (o.attacks ? 'Your armies can attack again and again. Press Fortify when you are done.' : 'No more attacks possible. Press Fortify.') : 'Move troops up to 2 lands to guard what you took. Each moves once.';
     const tip = !book.over && o.tip, ring = k => tip && tip.ring === k ? 'class="ring"' : '';
     const main = at === 1 ? ['tofortify', 'Fortify', 'Stop attacking'] : ['end', 'End turn', at === 0 ? 'Without attacking' : n ? count(n, 'troop') + ' can move' : 'All done'];
     return `<div class="steps"><ol>${names.map((q, i) => `<li data-do="step" data-id="${i}" class="${i === at ? 'on' : i < at ? 'done' : ''}"${i === at ? ' aria-current="step"' : ''}><b>${i + 1}</b>${q}</li>`).join('')}</ol>${tip ? `<p class="tip"><span>${tip.text}</span><button data-do="notips" aria-label="Switch tips off">${Icons.svg('close', { size: 16 })}</button></p>` : `<p>${hint}</p>`}</div>
       <button data-do="guide" ${ring('guide')}>${Icons.svg('guide', { size: 22 })}<span>Troops</span></button>
       <button data-do="zoom">${Icons.svg('map', { size: 22 })}<span>${o.zoomed ? 'Whole map' : 'Zoom in'}</span></button>
       <button data-do="buy" ${ring('buy')} ${can && !book.buyClosed ? '' : 'aria-disabled="true"'}>${Icons.svg('buy', { size: 22 })}<span>Buy</span></button>
+      ${powersOn(book) && !book.over && READ.players(book.state)[book.me].alive !== false && !powerUsed(book, book.me) ? `<button class="pw${o.newPower ? ' ring' : ''}" data-do="power" ${mine && powersOpen(book) ? '' : 'aria-disabled="true"'}>${Icons.svg('power', { size: 22 })}<span>Power${powersOpen(book) ? '' : `<br>from round ${book.rules.powerFrom}`}</span></button>` : ''}
       ${book.over ? `<button class="end" data-do="over" style="${book.vars(book.state.winner)}"><b>Match over</b><span>${book.state.winner === book.me ? 'You won' : esc(book.name(book.state.winner)) + ' won'}</span></button>` : `<button class="end${tip && tip.ring === 'end' ? ' ring' : ''}" ${book.online && !mine ? 'disabled' : ''} data-do="${mine ? main[0] : 'hurry'}" style="${book.vars(READ.current(book.state))}"><b>${mine ? main[1] : book.online ? 'Wait' : 'Skip ahead'}</b><span>${mine ? main[2] : playing}</span></button>`}`;
   }
 
@@ -459,7 +466,7 @@
     else if (offered(book, book.me, q)) body = say('Your offer is open', `${n} answers on their next turn. If they do not, it lapses. If you attack them first, it is off.`);
     else { body = say(`Offer ${n} a truce?`, `If they accept, neither of you can attack or bombard the other for ${rounds(book.rules.truceRounds)}.`); if (can.offer.includes(q)) foot = btn('truceoffer', 'Offer a truce');
       else body += `<p class="quiet">${alive < 3 ? 'Only two players are left, so there can be no truce.' : !book.mine() ? 'You can offer it on your turn.' : book.state.phase !== 'buy' ? 'You can offer it in step 1, Build and move.' : 'The two of you hold every capital, so there can be no truce.'}</p>`; }
-    return tab(book, q, book.name(q), `<small>${count(caps, 'capital')}, ${count(T.length, 'land')}</small>`) + `<div class="body">${body}${other.length ? `<p class="quiet">Also has a truce with ${list(other)}.</p>` : ''}</div>${foot ? `<footer class="foot">${foot}</footer>` : ''}`;
+    return tab(book, q, book.name(q), `<small>${count(caps, 'capital')}, ${count(T.length, 'land')}</small>`) + `<div class="body">${body}${other.length ? `<p class="quiet">Also has a truce with ${list(other)}.</p>` : ''}${powersOn(book) ? `<p class="quiet">${powerPast(book, q)}</p>` : ''}</div>${foot ? `<footer class="foot">${foot}</footer>` : ''}`;
   }
 
   /* an offer that waits for an answer: a small card under the top bar. The map stays usable, and playing on is an answer too */
@@ -480,6 +487,54 @@
       case 'over': return !mine && !on || e.reason === 'out' ? '' : e.reason === 'time' ? `Your truce with ${foe} has run out` : e.reason === 'two' ? `Only you and ${foe} are left: the truce is over` : `You and ${foe} hold every capital: the truce is over`;
     }
     return '';
+  }
+
+  /* ================================================================== COMMANDER POWERS
+     rules.powers = [{id, name, text, does}], rules.powerFrom = the first round (0 = none in this match).
+     state.powers = {player: {id, turn, at}} (missing until somebody uses one), legal.powers = [{id, at: [lands]}] ("at" is missing when it needs no land).
+     Pictures and words hang on "does", what the power is able to do, so another power of the same kind needs no change here. */
+  const powersOn = book => book.rules.powerFrom > 0 && (book.rules.powers || []).length > 0;
+  const powersOpen = book => READ.round(book.state) >= book.rules.powerFrom;
+  const powerOf = (book, id) => (book.rules.powers || []).find(w => w.id === id) || { id, name: id, text: '', does: 'power' };
+  const powerUsed = (book, p) => (book.state.powers || {})[p] || null;
+  const powerNow = (book, id) => ((book.mine() && book.legal && book.legal.powers) || []).find(w => w.id === id) || null;
+  const powerPast = (book, p) => { const u = powerUsed(book, p); return u ? `Used the power ${esc(powerOf(book, u.id).name)}${u.at ? ' on ' + esc(book.lands[u.at].name) : ''} in round ${u.turn}.` : 'Has not used a power yet.'; };
+  const damaged = book => book.map.territories.flatMap(t => book.land(t.id).owner === book.me ? book.land(t.id).troops.filter(q => q.hp < book.unit(q.unit).hp).map(q => ({ ...q, at: t.id })) : []);
+
+  function powerSheet(book) {
+    const open = powersOpen(book), say = !open ? `You can use one of these from round ${book.rules.powerFrom}, once in the whole match.` : !book.mine() ? 'You can use one of these on your turn, once in the whole match.' : 'Choose one. You get one in the whole match, and everyone will see it.';
+    const none = { bomb: book.state.phase === 'fortify' ? 'Your attacks are over this turn.' : 'No rival land can be bombed now.', troops: 'None of your lands has room.', heal: 'None of your troops is damaged.' };
+    return tab(book, book.me, 'Your one power') + `<div class="body"><p class="quiet">${say}</p><div class="pwrs">${book.rules.powers.map(w => { const can = powerNow(book, w.id); return `<button data-do="powerpick" data-id="${esc(w.id)}" ${can ? '' : 'disabled'}><span class="pic">${Icons.svg(w.does, { size: 30 })}</span><span class="tx"><b>${esc(w.name)}</b>${esc(w.text)}${!can && open && book.mine() && none[w.does] ? `<i>${none[w.does]}</i>` : ''}</span></button>`; }).join('')}</div></div>`;
+  }
+
+  /* pick a marked land, look once more, then do it: it works only once, so the last tap is always a separate one */
+  function powerAtSheet(book, ui) {
+    const w = powerOf(book, ui.power), can = powerNow(book, w.id), t = ui.at && book.lands[ui.at], L = t && book.land(ui.at);
+    const mini = (T, owner) => `<div class="mini" style="${book.vars(owner)}">${T.map(d => `<span class="m">${block(book, d.unit, owner, 36)}${pips(d.hp, book.unit(d.unit).hp)}</span>`).join('')}</div>`;
+    let body = '', go = '';
+    if (can && can.at && !t) body = `<p class="pwat">${Icons.svg(w.does, { size: 24 })}<span>${ui.why ? esc(ui.why) : `Tap one of the marked lands${w.does === 'bomb' ? ' to bomb it' : ''}.`}</span></p>`;
+    else if (w.does === 'bomb') { body = `<p class="pwat"><span><b>${esc(t.name)}, ${esc(book.name(L.owner))}</b></span></p>${mini(L.troops, L.owner)}<p class="quiet">${ui.why ? esc(ui.why) : `${count(w.dice, 'die', 'dice')} for each troop, ${w.need} or more takes 1 health. The last troop survives.${book.state.phase === 'buy' ? ' This is an attack: buying ends for this turn.' : ''}`}</p>`; go = `Bomb ${esc(t.name)}`; }
+    else if (w.does === 'troops') { body = `<p class="pwat"><span><b>${esc(t.name)}</b></span></p>${mini(L.troops.concat(w.troops.map(u => ({ unit: u, hp: book.unit(u).hp }))), book.me)}<p class="quiet">${ui.why ? esc(ui.why) : book.state.phase === 'buy' ? 'They are ready at once.' : 'This turn they can only guard.'}</p>`; go = `Send them to ${esc(t.name)}`; }
+    else { const h = damaged(book); body = `<p class="pwat"><span>${count(h.length, 'damaged troop')} in ${count(new Set(h.map(q => q.at)).size, 'land')}</span></p>${mini(h.slice(0, 14), book.me)}`; go = 'Heal them all'; }
+    return tab(book, book.me, w.name) + `<div class="body">${body}</div>${go ? `<footer class="foot"><button class="btn ghost" data-do="power">Back</button><button class="btn" data-do="powergo">${go}</button></footer>` : ''}`;
+  }
+
+  /* what happened, in words: {head, line} */
+  function powerNews(book, e) {
+    const w = powerOf(book, e.power), who = e.player === book.me ? 'You' : book.name(e.player), at = e.at ? book.lands[e.at].name : '';
+    if (e.hits) { const dead = e.hits.filter(h => !h.hp).length, hurt = e.hits.filter(h => h.hp && h.hp < h.was).length;
+      return { head: `${who} used ${w.name} on ${at}`, line: (e.enemy === book.me ? 'Your troops: ' : '') + (dead || hurt ? list([dead ? `${dead} destroyed` : '', hurt ? `${hurt} damaged` : ''].filter(Boolean)) : 'every bomb missed') }; }
+    if (e.healed) return { head: `${who} used ${w.name}`, line: `${count(e.healed.length, 'troop')} back to full health` };
+    return { head: `${who} used ${w.name} in ${at}`, line: `${count(e.troops.length, 'new troop')} there` };
+  }
+  const powerMarks = (book, e) => { const icon = powerOf(book, e.power).does, vars = book.vars(e.player), one = (id, text) => ({ id, icon, text, vars }); if (e.hits) return [one(e.at, '−' + e.hits.reduce((n, h) => n + h.was - h.hp, 0))]; if (e.troops) return [one(e.at, '+' + e.troops.length)];
+    const n = {}; (e.healed || []).forEach(h => { n[h.at] = (n[h.at] || 0) + 1; }); return Object.keys(n).map(id => one(id, '' + n[id])); };
+
+  /* the dice of an air strike, for everyone to read */
+  function powerShowSheet(book, ui) {
+    const e = ui.e, w = powerOf(book, e.power), said = powerNews(book, e);
+    return tab(book, e.player, `${w.name}: ${book.lands[e.at].name}`) + `<div class="body"><p class="pwat">${Icons.svg(w.does, { size: 24 })}<span><b>${esc(said.head)}</b><br>${esc(said.line.charAt(0).toUpperCase() + said.line.slice(1))}. Dark die: a hit, ${e.need} or more.</span></p>
+      <div class="cards">${e.hits.map(h => `<div class="tc${h.hp ? '' : ' spent'}"><span class="face">${block(book, h.unit, e.enemy, 40)}</span><span class="nm">${esc(book.unit(h.unit).name)}</span>${pips(h.hp, book.unit(h.unit).hp)}<span class="dd">${h.rolls.map(r => Icons.die(r, 24, r >= e.need ? 'yes' : 'no')).join('')}</span><span class="nt ${h.hp < h.was ? 'bad' : ''}">${!h.hp ? 'Destroyed' : h.hp < h.was ? `Lost ${h.was - h.hp}` : 'Not hit'}</span></div>`).join('')}</div></div>`;
   }
 
   /* ================================================================== BATTLE REPLAY
@@ -551,8 +606,8 @@
     const homes = () => { const a = book.map.territories.filter(t => book.land(t.id).owner === book.me).sort((x, y) => (y.capital ? 1 : 0) - (x.capital ? 1 : 0)).map(t => t.id); return a.length ? a : book.map.territories.slice(0, 1).map(t => t.id); };
     const places = () => { const s = new Set(); ((book.legal && book.legal.buy) || []).forEach(b => b.territories.forEach(t => s.add(t))); return [...s].sort((a, b) => (book.lands[b].capital ? 1 : 0) - (book.lands[a].capital ? 1 : 0)); };
     const map = createMap(mapEl, {
-      map: o.map, canOrder: id => Object.keys(book.targets(id)).length > 0,
-      onTap: id => { if (book.locked) return; id ? openLand(id) : (lead = null, close()); },
+      map: o.map, canOrder: id => !(view && view.type === 'powerat') && Object.keys(book.targets(id)).length > 0,
+      onTap: id => { if (book.locked) return; if (view && view.type === 'powerat') return id && powerTap(id); id ? openLand(id) : (lead = null, close()); },
       onView: () => { if (book.state) bars(); },
       onChip: id => { const from = (view && view.id) || lead; const k = from && book.targets(from)[id]; if (!k) return; k.attack || (k.move && chosen(from)) ? openOrder(from, id) : k.strike ? strikeAll(from, id) : moveAll(from, id); },
       onStuck: id => { if (stuck === id) return; stuck = id; const w = idle(book, id); if (w) toast(w); },
@@ -588,21 +643,43 @@
       return go ? arrow(go, 'Attacks start at the edge of your land. Drag your army there.') : null;
     }
     const point = () => { const a = tip && tip.from && !view && !lead; if (!a && rootEl.classList.contains('coach')) map.clearArrow(); rootEl.classList.toggle('coach', !!a); if (a) map.link(tip.from, tip.to); };
-    const bars = () => { const b = book; tip = tipNow(); put(top, topBar(b)); let n = 0; b.map.territories.forEach(t => { if (Object.keys(b.targets(t.id)).length) n += b.ready(t.id).length; }); put(bot, bottomBar(b, { ready: n, tip, zoomed: map.zoomed(), attacks: ((b.legal && b.legal.moves) || []).some(m => m.kind !== 'move') })); notes(); rootEl.style.cssText = b.vars(b.me); point(); };
+    const newPower = () => powersOn(book) && book.mine() && READ.round(book.state) === book.rules.powerFrom && !powerUsed(book, book.me) && !known.power;
+    const bars = () => { const b = book; tip = tipNow(); put(top, topBar(b)); let n = 0; b.map.territories.forEach(t => { if (Object.keys(b.targets(t.id)).length) n += b.ready(t.id).length; }); put(bot, bottomBar(b, { ready: n, tip, newPower: newPower(), zoomed: map.zoomed(), attacks: ((b.legal && b.legal.moves) || []).some(m => m.kind !== 'move') })); notes(); rootEl.style.cssText = b.vars(b.me); point(); };
     const paint = () => { map.update(id => { const l = book.land(id), t = book.lands[id], c = book.color(l.owner), go = book.ready(id); return { owner: l.owner, mine: l.owner === book.me, color: c, vars: book.vars(l.owner), fill: l.owner == null ? '#C9CDB9' : mix('#D9DCCB', c, .58), grab: l.owner === book.me && book.mine() && Object.keys(book.targets(id)).length > 0 && go.length > 0,
       troops: l.troops.map(q => ({ unit: q.unit, hp: q.hp, max: book.unit(q.unit).hp, acted: !!(q.acted && l.owner === book.me && book.mine() && !go.includes(q)) })).sort((a, b) => (book.unit(a.unit)._i || 0) - (book.unit(b.unit)._i || 0)),
       say: `${t.name}, ${terrainName(book, t.terrain)}${t.capital ? ', capital' : ''}, ${l.owner == null ? 'no owner' : l.owner === book.me ? 'yours' : book.name(l.owner)}, ${l.troops.length ? l.troops.map(q => book.unit(q.unit).name).join(', ') : 'no troops'}` }; }); };
 
     /* ----- truces: the offer that waits, and news that leaves by itself ----- */
     let news = [], newsT = 0;
-    const notes = () => put(newsEl, offerCard(book) + (news.length ? `<button class="lines" data-do="newsok">${Icons.svg('truce', { size: 22 })}<span>${news.map(esc).join('<br>')}</span></button>` : ''));
-    const fade = () => { clearTimeout(newsT); newsT = setTimeout(() => { if (document.hidden || rootEl.querySelector('.battle')) return fade(); news = []; notes(); }, 9000); };
+    let told = [];     // the powers just used by rivals: [event]
+    const powerCard = (e, i) => { const s = powerNews(book, e); return `<button class="lines pwn" data-do="powersee" data-id="${i}" style="${book.vars(e.player)}"><span class="em2">${Icons.svg(powerOf(book, e.power).does, { size: 24 })}</span><span><b>${esc(s.head)}</b><br>${esc(s.line)}${e.hits ? ' <u>See the dice</u>' : ''}</span></button>`; };
+    const notes = () => put(newsEl, offerCard(book) + told.map(powerCard).join('') + (news.length ? `<button class="lines" data-do="newsok">${Icons.svg('truce', { size: 22 })}<span>${news.map(esc).join('<br>')}</span></button>` : ''));
+    const fade = () => { clearTimeout(newsT); newsT = setTimeout(() => { if (document.hidden || rootEl.querySelector('.battle')) return fade(); news = []; told = []; map.marks([]); notes(); }, 9000); };
     function tell(events) {      // your own step is answered below like any other order, what others do is told above
-      let n = 0; (events || []).forEach(e => { if (e.type !== 'truce') return; const s = truceNews(book, e); if (!s) return; if (e.player === book.me && /offer|accept|refuse|broken/.test(e.kind)) return toast(s); news = news.concat(s).slice(-4); n++; }); if (n) { notes(); fade(); }
+      let n = 0; (events || []).forEach(e => { if (e.type === 'power') { powerTell(e); if (e.player !== book.me) n++; return; } if (e.type !== 'truce') return; const s = truceNews(book, e); if (!s) return; if (e.player === book.me && /offer|accept|refuse|broken/.test(e.kind)) return toast(s); news = news.concat(s).slice(-4); n++; }); if (n) { notes(); fade(); }
+    }
+
+    /* a power is shown on the map to everyone, and told above; your own is answered with its dice, or in one line */
+    function powerTell(e) {
+      const all = powerMarks(book, e), key = m => m.id; map.marks(told.flatMap(q => powerMarks(book, q)).filter(m => !all.some(q => key(q) === key(m))).concat(all)); fade();
+      if (e.player !== book.me) { told = told.concat(e).slice(-3); return; }
+      if (e.hits) return powerShow(e); const s = powerNews(book, e); toast(`${s.head}: ${s.line}`);
+    }
+    const powerShow = e => { map.select(null); show({ type: 'powershow', e }); map.show([e.at], sheetH(), e.at, .82); };
+    /* the land to use it on: every land that will do is lit, and the map stays free for the finger */
+    function powerAim(id) {
+      const can = powerNow(book, id); if (!can) return; show({ type: 'powerat', power: id, at: null, why: '' }); if (!can.at) return map.select(null);
+      const size = q => book.land(q).troops.length, main = can.at.slice().sort((a, b) => (book.land(b).owner === book.me ? !!book.lands[b].capital - !!book.lands[a].capital : 0) || size(b) - size(a))[0];
+      map.select(null, Object.fromEntries(can.at.map(q => [q, 1]))); map.tall ? map.fitOver(sheetH()) : map.show(can.at, sheetH(), main);
+    }
+    function powerTap(id) {
+      const can = powerNow(book, view.power), w = powerOf(book, view.power); if (!can || !can.at) return; const ok = can.at.includes(id);
+      if (ok) { Object.assign(view, { at: id, why: '' }); draw(true); map.select(id, Object.fromEntries(can.at.map(q => [q, 1]))); return map.show([id], sheetH(), id, .82); }
+      view.why = (cb.why && cb.why({ type: 'power', id: w.id, at: id })) || 'Choose one of the marked lands.'; draw(true);
     }
 
     /* ----- sheet handling ----- */
-    const draw = keep => { if (!view) return; const b = sheet.querySelector('.body'), y = keep && b ? b.scrollTop : 0, p = sheet.querySelector('.places'), px = keep && p ? p.scrollLeft : 0; const f = { land: () => territorySheet(book, view.id, view), buy: () => buySheet(book, view), order: () => orderSheet(book, view), trade: () => tradeSheet(book, view), rival: () => rivalSheet(book, view), guide: () => guideScreen(book, view) }[view.type];
+    const draw = keep => { if (!view) return; const b = sheet.querySelector('.body'), y = keep && b ? b.scrollTop : 0, p = sheet.querySelector('.places'), px = keep && p ? p.scrollLeft : 0; const f = { land: () => territorySheet(book, view.id, view), buy: () => buySheet(book, view), order: () => orderSheet(book, view), trade: () => tradeSheet(book, view), rival: () => rivalSheet(book, view), power: () => powerSheet(book), powerat: () => powerAtSheet(book, view), powershow: () => powerShowSheet(book, view), guide: () => guideScreen(book, view) }[view.type];
       const foc = keep && document.activeElement && document.activeElement.dataset ? document.activeElement.dataset : null;
       sheet.innerHTML = f(); sheet.className = 'sheet on ' + view.type + (view.type === 'land' && book.land(view.id).owner === book.me ? ' mine' : ''); const n = sheet.querySelector('.body'); if (n) n.scrollTop = y; const q = sheet.querySelector('.places'); if (q) q.scrollLeft = px;
       if (foc && foc.do) { const a = sheet.querySelector(`[data-do="${foc.do}"]${foc.id ? `[data-id="${foc.id}"]` : ''}`); if (a) a.focus({ preventScroll: true }); } };
@@ -633,7 +710,7 @@
 
     const DO = {
       close, notips: () => { o.tips.off(); map.clearArrow(); bars(); toast('Tips are off.'); }, guide: () => { known.guide = 1; map.select(null); show({ type: 'guide', unit: null, get extra() { return o.extra ? o.extra() : ''; } }); }, trade: () => { map.select(null); show({ type: 'trade', give: null, get: null }); }, buy: () => book.mine() && !book.buyClosed ? openBuy() : toast(closed('buy')), step: d => toast(stepText(+d.id)), buyat: d => openBuy(d.id),
-      zoom: () => { map.zoomed() ? map.fitAll() : map.home(homes()); }, hurry: () => { if (cb.hurry) cb.hurry(); }, over: () => { if (cb.over) cb.over(); }, end: async () => { hush(); news = []; close(); if (!book.locked) await cb.endTurn(); },
+      zoom: () => { map.zoomed() ? map.fitAll() : map.home(homes()); }, hurry: () => { if (cb.hurry) cb.hurry(); }, over: () => { if (cb.over) cb.over(); }, end: async () => { hush(); news = []; told = []; map.marks([]); close(); if (!book.locked) await cb.endTurn(); },
       troop: d => { view.troop = view.troop === d.id ? null : d.id; draw(true); if (view.troop) { const x = sheet.querySelector('.detail'); if (x) x.scrollIntoView({ block: 'nearest' }); } }, unit: d => { view.unit = d.id; draw(true); },
       tofortify: async () => { hush(); lead = null; close(); if (!book.locked) await cb.toFortify(); }, strike: d => strikeAll(d.from, d.to),
       order: d => openOrder(d.from, d.to), moveall: d => moveAll(d.from, d.to),
@@ -643,6 +720,8 @@
       pickall: () => { const q = view.order; view.picked = view.picked.size >= book.most(q.from, q.to, q.kind) ? new Set() : new Set(book.crew(q.from, q.to, q.kind)); draw(true); },
       send: () => run({ type: view.order.kind, from: view.order.from, to: view.order.to, units: [...view.picked] }),
       give: d => { view.give = d.id; if (view.get === d.id) view.get = null; draw(true); }, get: d => { view.get = d.id; draw(true); }, paytrade: () => { const a = { type: 'trade', give: view.give, get: view.get }; run(a); },
+      power: () => { known.power = 1; map.select(null); map.settle(); toastEl.classList.remove('on'); show({ type: 'power' }); }, powerpick: d => powerAim(d.id), powergo: () => run(Object.assign({ type: 'power', id: view.power }, view.at ? { at: view.at } : {})),
+      powersee: d => { const e = told[+d.id]; if (!e) return; if (e.hits) return powerShow(e); told = told.filter(q => q !== e); notes(); },
       rival: d => { map.select(null); toastEl.classList.remove('on'); show({ type: 'rival', id: +d.id }); }, newsok: () => { news = []; notes(); }, trucesure: () => { view.sure = true; draw(true); }, trucekeep: () => close(),
       truceoffer: d => run({ type: 'truceOffer', who: +d.id }), truceyes: d => run({ type: 'truceAccept', who: +d.id }), truceno: d => run({ type: 'truceRefuse', who: +d.id }), trucebreak: d => run({ type: 'truceBreak', who: +d.id })
     };
@@ -660,7 +739,7 @@
 
     return {
       book, map, toast, tell, close, open: openLand, openBuy, openOrder, openGuide: DO.guide, openTrade: DO.trade,
-      update(state, legal, extra) { Object.assign(book, { state, legal }, extra || {}); memo = {}; bars(); paint(); if (view && (view.type === 'trade' || view.type === 'rival')) draw(true); newsEl.style.top = top.offsetHeight + 'px'; if (!fresh && top.offsetHeight !== topH && book.mine()) { const whole = !map.zoomed() && !view; inset(); if (whole) map.fitAll(); } if (fresh) { fresh = false; inset(); map.open(homes()); } },
+      update(state, legal, extra) { Object.assign(book, { state, legal }, extra || {}); memo = {}; bars(); paint(); if (view && (view.type === 'trade' || view.type === 'rival' || view.type === 'power')) draw(true); newsEl.style.top = top.offsetHeight + 'px'; if (!fresh && top.offsetHeight !== topH && book.mine()) { const whole = !map.zoomed() && !view; inset(); if (whole) map.fitAll(); } if (fresh) { fresh = false; inset(); map.open(homes()); } },
       battle: info => { close(); return battleScreen(rootEl, book, info); },
       again, focusOn: (a, b) => { if (map.zoomed() && !view) map.show([b, a], 0, b); }, showOrder: (f, t, p, ms) => map.showOrder(f, t, book.color(p), ms), focus: id => map.focus(id)
     };
@@ -685,12 +764,13 @@
     const cb = {
       odds: (from, to, ids, kind) => { if (Engine.forecast) try { return Engine.forecast(W, { type: kind || 'attack', from, to, units: ids }, opts.samples || 400); } catch (e) { return 0; }
         const A = READ.land(S, from).troops.filter(t => ids.includes(t.id)), D = READ.land(S, to).troops; return D.length ? Engine.odds(A, D, land(to).terrain, opts.troops, opts.samples || 400) : 1; },
-      undo, hurry: () => { fast = true; }, over: () => { if (opts.onOver) opts.onOver(S); },
+      undo, hurry: () => { fast = true; }, over: () => { if (opts.onOver) opts.onOver(S); }, why: a => { try { Engine.apply(S, a); return ''; } catch (e) { return e.message; } },
       async act(a) {
         const p = S; try {
           if (a.type === 'buyMany') { a.items.forEach(i => step({ type: 'buy', unit: i.unit, at: i.at })); before = p; refresh(); return ui.toast(`Bought ${count(a.items.length, 'troop')}`, { label: 'Undo', run: undo }); }
           if (a.type === 'trade') { step(a); before = p; refresh(); return ui.toast(`Traded ${a.give} for ${a.get}`, { label: 'Undo', run: undo }); }
           if (/^truce/.test(a.type)) { step(a); before = null; return refresh(); }      // the other player counts on it: never taken back
+          if (a.type === 'power') { step(a); before = null; return refresh(); }          // everyone has seen it: never taken back
           if (S.phase === 'buy' && a.type !== 'move') { step({ type: 'next' }); }
           const ev = step(a), b = fights(ev);
           if (!b.length) { before = p; refresh(); return ui.toast(`${count(a.units.length, 'troop')} moved to ${names(a.to)}`, { label: 'Undo', run: undo }); }
@@ -708,6 +788,7 @@
         const out = () => READ.players(S)[me].alive === false; let said = false, n = 0;
         while (cur(S) !== me && !over(S) && g++ < 30000) { const who = cur(S); let a = ++n > 250 ? { type: 'next' } : opts.bot(S), ev; try { ev = step(a); } catch (e) { ev = step({ type: 'next' }); a = {}; }
           if (cur(S) !== who) n = 0; const quick = fast || out() || Date.now() - t0 > 4500, b = fights(ev), took = ev.find(e => e.type === 'capture');
+          if (a.type === 'power' && !out()) { refresh(true); await wait(quick ? 500 : 1500); }
           if (!quick && (a.type === 'attack' || a.type === 'strike')) { await ui.showOrder(a.from, a.to, who); }
           if (out() ? !said || cur(S) !== who : !quick && (cur(S) !== who || took)) refresh(true);
           if (out()) { if (!said) { said = true; const f = b[b.length - 1]; ui.toast(f ? `${ui.book.name(who)} took ${names(f.to)}. ${fate(f)}` : 'You have no land left: you are out.'); await wait(2200); } else if (cur(S) !== who) await wait(fast ? 0 : 60); }
@@ -742,7 +823,7 @@
         if (f.atkOwner === me && !m.game.botFinishing) { f.onRound = opts.onRound; await ui.battle(f); if (opts.onBattle) opts.onBattle(f); }
         else if (!hurry) { ui.focusOn(f.from, f.to); await ui.showOrder(f.from, f.to, f.atkOwner, 420); }
       }
-      refresh(); ui.tell(m.events);
+      refresh(); ui.tell(m.events); if ((m.events || []).some(e => e.type === 'power' && e.player !== me) && !hurry) await wait(1200);
       for (const f of b) if (f.defOwner === me) { ui.toast(`${ui.book.name(f.atkOwner)} ${f.kind === 'strike' ? 'bombarded' : 'attacked'} ${names(f.to)}. ${f.kind === 'strike' ? '' : fate(f)}`, { label: 'Watch', run: () => ui.battle(f) }); if (!hurry) await wait(900); }
       if (over(S)) { if (!over(before) && opts.onOver) opts.onOver(S); return; }
       if (cur(S) === me && cur(before) !== me && !b.some(f => f.defOwner === me)) ui.toast('Your turn');
@@ -759,9 +840,9 @@
     const undo = () => send({ type: 'undo' }).then(ok => { if (ok) ui.toast('Taken back'); });
     const cb = {
       odds: (from, to, ids, kind) => { try { return Engine.forecast(W, { type: kind || 'attack', from, to, units: ids }, opts.samples || 400); } catch (e) { return 0; } },
-      undo, hurry() {}, over: () => { if (opts.onOver) opts.onOver(S); },
+      undo, hurry() {}, why: a => { try { Engine.apply(S, a); return ''; } catch (e) { return e.message; } }, over: () => { if (opts.onOver) opts.onOver(S); },
       async act(a) {
-        const fight = a.type === 'attack' || a.type === 'strike', empty = a.type === 'attack' && !READ.land(S, a.to).troops.length; if (!await send(a) || /^truce/.test(a.type)) return;
+        const fight = a.type === 'attack' || a.type === 'strike', empty = a.type === 'attack' && !READ.land(S, a.to).troops.length; if (!await send(a) || /^truce|^power$/.test(a.type)) return;
         const back = { label: 'Undo', run: undo };
         if (a.type === 'buyMany') ui.toast(`Bought ${count(a.items.length, 'troop')}`, back); else if (a.type === 'trade') ui.toast(`Traded ${a.give} for ${a.get}`, back);
         else if (!fight) ui.toast(`${count(a.units.length, 'troop')} moved to ${names(a.to)}`, back); else if (empty) ui.toast(`${names(a.to)} is yours`);

@@ -56,6 +56,7 @@
     const front = (id) => near(id).some((n) => !mine(n) && !still(at(n).owner)), hot = (id) => near(id).some((n) => !mine(n) && at(n).owner != null && !safe(at(n).owner));
     const dist = {}; { const q = own.filter(front); q.forEach((i) => { dist[i] = 0; }); for (let k = 0; k < q.length; k++) for (const n of near(q[k])) if (mine(n) && dist[n] == null) { dist[n] = dist[q[k]] + 1; q.push(n); } }
 
+    const big = () => (legal.powers && legal.powers.length && (o || {}).powers !== false ? power() : null);
     // send troops that are not needed where they stand towards the places that need them
     function march() {
       let best = null;
@@ -100,6 +101,33 @@
       return null;
     }
 
+    /* The one power of the match, looked at whenever a step has nothing better left. It is tried out on a copy, with other dice than the real ones, and judged
+       only by what changes there: whom it kills or hurts, whom it adds or heals, which attacks it opens, and how much safer it makes my lands. So any power in the
+       data works. What it has to bring falls from round to round, so nobody sits on it for ever. powers: false = leave it alone. */
+    function power() {
+      const war = S.phase === 'war', late = S.phase === 'fortify', best4 = (l, f) => l.map((id) => ({ id, s: f(id) })).sort((a, b) => b.s - a.s).slice(0, 4).map((x) => x.id);
+      const urge = (id) => { const l = at(id).troops; return mine(id) ? (hot(id) ? threat(id, l) * value(id) : 0) + (front(id) ? 1 : 0) + (by[id].capital ? 1 : 0) : army(l) * (near(id).some(mine) ? 1.5 : .6) + (near(id).some(mine) ? value(id) * .5 : 0); };
+      const chance = (to, from, was, now) => { const ter = by[to].terrain; return odds(crewOf(now(from), ter), now(to), ter) - odds(crewOf(was(from), ter), was(to), ter); };
+      let best = null;
+      for (const w of legal.powers) for (const id of w.at ? best4(w.at, urge) : [null]) {
+        const a = Object.assign({ type: 'power', id: w.id }, id ? { at: id } : {}); let gain = 0;
+        for (let k = 0; k < 3; k++) {
+          const s = E.apply(E.reseed(S, `power${k}/${seed}/${S.turn}`), a).state, was = (q) => at(q).troops, now = (q) => s.territories[q].troops, open = new Map();
+          for (const q of T.map((t) => t.id).filter((x) => s.territories[x] !== at(x))) {
+            const diff = army(now(q)) - army(was(q));
+            if (mine(q)) { gain += .8 * diff; if (hot(q)) gain += Math.max(0, threat(q, was(q)) - threat(q, now(q))) * value(q); }
+            else { gain -= .9 * diff * Math.min(1.3, value(q) > .2 ? 1 : .2); for (const n of near(q)) if (mine(n)) gain += .5 * Math.max(0, odds(crewOf(was(q), by[n].terrain), at(n).troops, by[n].terrain) - odds(crewOf(now(q), by[n].terrain), at(n).troops, by[n].terrain)) * value(n); }
+            for (const n of near(q)) if (mine(q) !== mine(n)) { const to = mine(q) ? n : q, from = mine(q) ? q : n; open.set(to, Math.max(open.get(to) || 0, chance(to, from, was, now))); }
+          }
+          gain += [...open].map(([to, p]) => p * value(to)).sort((x, y) => y - x).slice(0, 2).reduce((x, y) => x + y, 0) * (late ? .4 : 1);
+        }
+        gain = gain / 3 * (L.noise ? .6 + .8 * rnd('power', w.id, id) : 1);
+        if (!best || gain > best.gain) best = { gain, a };
+      }
+      const left = rules.turnLimit > 0 ? rules.turnLimit - S.turn : 9, bar = left < 2 ? 1 : Math.max(5, 14 - .8 * (S.turn - rules.powerFrom));
+      return best && best.gain > bar ? best.a : null;
+    }
+
     if (S.phase === 'buy') {
       const word = legal.truces && (o || {}).truces !== false && diplomacy(); if (word) return word;
       const spots = own.filter((id) => at(id).troops.length < troops.stack).map((id) => ({ id, s: front(id) ? Math.max(...near(id).filter((n) => !mine(n)).map((n) => value(n) * (at(n).owner == null ? .7 : 1))) + (hot(id) ? 5 : 0) + (by[id].capital ? 6 : 0) : by[id].capital ? 1 : -1 })).sort((a, b) => b.s - a.s).slice(0, 5);
@@ -122,7 +150,7 @@
       }
       if (best && best.gain > 0) return best.a;
       if (legal.trade && L.guard) { const r = nowDry, ks = Object.keys(r).sort((a, b) => r[b] - r[a]), rich = ks[0], poor = ks[ks.length - 1]; if (r[rich] >= rules.bank.give + 2 && r[poor] < 2 && spots.length) return { type: 'trade', give: rich, get: poor }; }
-      return (legal.moves.length && rnd('march', all.length) < L.keep + .5 && march()) || { type: 'next' };
+      return (legal.moves.length && rnd('march', all.length) < L.keep + .5 && march()) || big() || { type: 'next' };
     }
 
     if (S.phase === 'war') {
@@ -160,10 +188,10 @@
         const s = Math.min(hurt, hp) * army(D) / hp * (best && best.to === m.to ? 1.6 : 1) * (by[m.to].capital ? 1.4 : 1) * (near(m.to).some(mine) ? 1.2 : .8);
         if (s > .6 && (!shell || s > shell.s)) shell = { s, a: { type: 'strike', from: m.from, to: m.to, units: go.map((t) => t.id) } };
       }
-      return shell ? shell.a : best ? best.a : { type: 'next' };
+      return shell ? shell.a : best ? best.a : big() || { type: 'next' };
     }
 
-    return (legal.moves.length && rnd('fortify', own.reduce((n, id) => n + at(id).troops.filter((t) => t.acted).length, 0)) < L.keep && march()) || { type: 'next' };
+    return (legal.moves.length && rnd('fortify', own.reduce((n, id) => n + at(id).troops.filter((t) => t.acted).length, 0)) < L.keep && march()) || big() || { type: 'next' };
   }
   return { next, levels: Object.keys(LEVELS), styles: Object.keys(STYLES) };
 });
