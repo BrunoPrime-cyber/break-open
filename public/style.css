@@ -51,9 +51,11 @@
 .badge .spent{opacity:.45}
 .badge .hpon{fill:var(--pi)}.badge .hpoff{fill:var(--pi);opacity:.35}
 .badge .num,.badge .more{fill:var(--pi);font-weight:800;font-size:13px;text-anchor:middle}
-.cap{color:var(--ink);pointer-events:none}.cap circle{fill:#fff;stroke:var(--ink);stroke-width:1.5}
+.cap{color:var(--pi);pointer-events:none}.cap circle{fill:var(--pc);stroke:var(--ink);stroke-width:1.5}.cap .coin2{stroke:var(--was);stroke-width:3}
+.land.capital .band{stroke-width:calc(var(--band,10px)*3)}
 .badge .hit,.chip .hit{fill:transparent}
-.badge.grab{cursor:grab}.badge.grab .plate{stroke:#fff;stroke-width:2px}
+/* on your turn: a white frame for those who can still go, faint for those who cannot */
+.badge.grab{cursor:grab}.badge.grab .plate{stroke:#fff;stroke-width:3px;paint-order:stroke}.badge.rest{opacity:.68}
 .orders{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .a-case{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round}.a-case.hd{fill:var(--ink)}
 .a-line{fill:none;stroke:var(--ac);stroke-linecap:round}.a-head{fill:var(--ac)}
@@ -217,55 +219,83 @@
 .battle>header{display:flex;justify-content:space-between;align-items:center;background:var(--film);border-bottom:2px solid var(--ink);padding:10px 14px;flex:none}
 .battle>header h2{font-size:20px;line-height:1.1}
 .battle>header span{display:flex;gap:6px;align-items:center;font-size:14px}
+.forcap>header{background:var(--pc);color:var(--pi)}.forcap>header h2{display:flex;align-items:center;gap:7px}
 .side{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:8px 12px}
 .side.atk{justify-content:flex-start;padding-top:12px}.side.def{justify-content:flex-end;padding-bottom:12px}
-.side h3{display:flex;gap:6px;align-items:center;font-size:14px}
+.side h3{display:flex;gap:6px;align-items:center;justify-content:center;font-size:14px}
 .side.atk h3{order:2}
-.ranks{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;justify-content:center}
-.ranks.k1{grid-template-columns:minmax(0,124px)}.ranks.k2,.ranks.k4{grid-template-columns:repeat(2,minmax(0,124px))}
-.side h3{justify-content:center}
-.bt{position:relative;background:var(--pc);color:var(--pi);border-radius:4px;box-shadow:0 5px 0 var(--pd);display:grid;justify-items:center;align-content:center;gap:3px;height:102px;padding:4px;transition:opacity .2s,transform .2s}
-.bt .art{transition:transform .16s cubic-bezier(.2,.8,.3,1)}.dice .bt .art{transform:translateX(-28px)}
+.row{display:flex;justify-content:center;gap:9px}
+.bt{flex:0 1 126px;min-width:0;position:relative;background:var(--pc);color:var(--pi);border-radius:4px;box-shadow:0 5px 0 var(--pd);display:grid;justify-items:center;align-content:center;gap:2px;height:104px;padding:4px;transition:opacity .2s,transform .2s;will-change:transform;contain:layout}
+.bt .art{transition:transform .14s cubic-bezier(.2,.8,.3,1)}.bt.fires .art{transform:translateX(-26px)}
+.arm{position:absolute;left:5px;bottom:5px;display:flex;gap:2px}
+/* few troops: there is room to draw them larger */
+.r1 .bt{height:128px;gap:4px}.bt .art .ic{width:50px;height:50px}.r1 .bt .art .ic{width:66px;height:66px}
+/* troops without an owner must not sink into the ground */
+.none .bt{--pc:#6B7469;--pi:#fff;--pd:#434B45}
+/* sandbags along the edge that faces the enemy */
+.bags{position:absolute;left:3px;right:3px;top:-5px;height:9px;border-radius:4px;background:repeating-linear-gradient(90deg,#E9E2C6 0 17px,var(--ink) 17px 19px);border:2px solid var(--ink)}.side.def .bags{top:auto;bottom:-9px}
 .bt .nm{font-size:13px;line-height:1.05;text-align:center}
 .bt .pips i{border-color:var(--pi)}.bt .pips i.on{background:var(--pi)}
 .bt .rk{position:absolute;left:5px;top:5px}
-.bt.dead{background:var(--pd);color:#fff;opacity:.62;transform:rotate(-4deg) translateY(3px);box-shadow:none}.bt.dead .pips{opacity:.5}.bt.up{outline:3px solid #fff;outline-offset:-3px}
-.bt.dead::after{content:'';position:absolute;inset:8px;background:linear-gradient(to top right,transparent calc(50% - 2px),#fff calc(50% - 2px),#fff calc(50% + 2px),transparent calc(50% + 2px))}
+.bt.dead{background:#3A444A;color:#fff;opacity:.55;transform:rotate(-5deg) scale(.9);box-shadow:none}.bt.dead .pips,.bt.dead .bags,.bt.dead .arm{visibility:hidden}.bt.up{outline:3px solid #fff;outline-offset:-3px}
+.bt.dead::after{content:'';position:absolute;inset:0;background:linear-gradient(to top right,transparent calc(50% - 2px),#fff calc(50% - 2px),#fff calc(50% + 2px),transparent calc(50% + 2px))}
 .roll{position:absolute;right:4px;top:7px;display:grid;justify-items:center}
-.dead .roll{opacity:.75}
 .roll em{font-style:normal;font-size:13px;line-height:1.1;background:#fff;color:var(--ink);padding:0 3px;border-radius:2px;margin-top:3px;white-space:nowrap}
 .die-face{fill:#fff;stroke:var(--ink);stroke-width:1.6}.die-pip{fill:var(--ink)}
 .die.yes .die-face{fill:var(--ink)}.die.yes .die-pip{fill:#fff}
-.mid{background:var(--film);border:2px solid var(--ink);border-width:2px 0;flex:none;min-height:116px;text-align:center;padding-bottom:10px}
-.front2{height:14px;background:var(--dc);margin-bottom:9px}
-.front2 i{display:block;height:100%;width:var(--w,50%);background:var(--ac);border-right:4px solid #fff;transition:width .3s}
+.mid{background:var(--film);border:2px solid var(--ink);border-width:2px 0;flex:none;min-height:112px;text-align:center;padding-bottom:7px;position:relative;z-index:1}
+.front2{height:14px;background:var(--dc);margin-bottom:5px;overflow:hidden}
+.front2 i{display:block;height:100%;width:100%;background:var(--ac);border-right:4px solid #fff;transform:translateX(calc(var(--w,50%) - 100%));transition:transform .3s}
 .rd{font-weight:800;font-size:17px;line-height:1.2}
-.ln{font-size:15px;padding:4px 16px 0;min-height:44px}
-.ln span{display:block;color:var(--soft);font-size:14px;margin-top:3px}
+.ln{font-size:15px;line-height:1.25;padding:2px 12px;min-height:23px}
+.ln>span{display:block;color:var(--soft);font-size:14px;margin-top:3px}
+.ln .duo{display:flex;justify-content:center;align-items:center;gap:8px;margin:2px 0 4px;color:var(--ink)}
 .over .rd{font-size:26px;line-height:1.1;margin:2px 10px 4px}
+/* what flies between the two sides */
+.fx{position:absolute;inset:0;z-index:2;overflow:hidden;pointer-events:none}
+.fx i{position:absolute;left:0;top:0;display:grid;place-items:center;will-change:transform,opacity;contain:layout}
+.fx svg{display:block;width:100%;height:100%}
+.fx .lit path{stroke:#fff;stroke-width:1.7;paint-order:stroke;stroke-linejoin:round}
+.fx u{display:block;width:100%;height:100%;border-radius:3px;background:#fff;box-shadow:0 0 0 1px rgba(22,36,43,.55)}
+.fx b{padding:0 7px;border-radius:4px;background:#fff;border:2px solid var(--ink);font-size:15px;line-height:21px;white-space:nowrap}.fx b.out{background:var(--ink);color:#fff}
 .battle>footer{display:flex;gap:10px;padding:12px 14px calc(18px + var(--sab));flex:none}
 .battle>footer .btn{flex:1}
 .war .btn.ghost{background:var(--film);color:var(--ink);box-shadow:0 4px 0 var(--line);flex:0 0 118px}
-.shots{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.shots path{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-dasharray:.35 1;stroke-dashoffset:.35;filter:drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 1px var(--ink))}
+
+/* ---- a capital won or lost: nothing else on the screen ---- */
+.moment{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center;color:#fff;background:#16242B;overflow:hidden;transition:opacity .16s}
+.moment.gone{opacity:0}.moment.lost{background:#4A1711}
+.show{position:relative;width:170px;height:170px;margin-bottom:14px}
+.rays{position:absolute;left:-160px;top:-160px;width:490px;height:490px;fill:var(--to);opacity:.75}
+.coin{position:absolute;inset:6px;border-radius:50%;border:6px solid #fff;display:grid;place-items:center}
+.moment.still .old,.moment.won .old{opacity:0}
+.lost .old.l{clip-path:polygon(0 0,56% 0,42% 30%,58% 52%,44% 74%,54% 100%,0 100%);transform:translate(-58px,52px) rotate(-24deg)}.lost .old.r{clip-path:polygon(56% 0,100% 0,100% 100%,54% 100%,44% 74%,58% 52%,42% 30%);transform:translate(58px,58px) rotate(22deg)}
+.lost.still .old{opacity:1}.lost .coin.new{transform:translateY(-30px) scale(.8)}.lost .show{height:210px}.lost .coin{inset:6px 6px auto;height:158px}
+.war .moment h2{font-size:36px;line-height:1.05;position:relative}.lost h2{color:#FFB4A0}
+.moment p{font-size:17px;max-width:330px;position:relative}
+.tally{display:flex;align-items:center;gap:6px;position:relative;margin:8px 0 14px}.tally span{opacity:.3}.tally span.on{opacity:1;color:#F4C95D}.tally b{margin-left:6px}
+.war .moment .btn{min-width:170px;position:relative;background:#fff;color:var(--ink);box-shadow:0 4px 0 #9DADA9}
 
 @media (prefers-reduced-motion:no-preference){
-  .shots path{animation:shot .3s linear forwards}
-  .rolling .die{animation:tumble .34s cubic-bezier(.3,.7,.4,1)}
-  .bt.shake{animation:knock .26s}
+  .won .rays{animation:rays 2.4s cubic-bezier(.15,.7,.3,1) both}
+  .won .coin.old{animation:flipout .3s .35s ease-in both}.won .coin.new{animation:flipin .34s .65s cubic-bezier(.2,.9,.3,1.3) both}
+  .lost .coin.new{animation:fade .3s .75s both}.lost .old.l{animation:crackl .75s .45s cubic-bezier(.4,0,.7,1) both}.lost .old.r{animation:crackr .75s .45s cubic-bezier(.4,0,.7,1) both}
+  .moment h2{animation:stamp .26s .8s cubic-bezier(.2,.9,.3,1) both}.moment p,.moment .btn{animation:fade .25s 1.05s both}.moment .tally{animation:fade .25s .95s both}.tally .fresh{animation:pop .4s 1.25s cubic-bezier(.2,.9,.3,1.4) both}
+  .fires .die{animation:tumble .3s cubic-bezier(.3,.7,.4,1)}
   .over .mid.won .rd,.over .mid.lost .rd{animation:stamp .22s cubic-bezier(.2,.9,.3,1)}
 }
 @media (prefers-reduced-motion:reduce){
   .war *,.war *::after{transition-duration:0s!important;animation:none!important}
-  .shots path{stroke-dasharray:none;opacity:.8}
 }
-@keyframes shot{to{stroke-dashoffset:-1.05}}
 @keyframes tumble{from{transform:rotate(-190deg) scale(.6)}}
-@keyframes knock{30%{transform:translateY(5px)}60%{transform:translateY(-3px)}}
+@keyframes rays{from{transform:scale(.1) rotate(-50deg);opacity:0}25%{opacity:.75}to{transform:none}}
+@keyframes flipout{from{transform:none;opacity:1}99%{opacity:1}to{transform:scaleX(0);opacity:0}}@keyframes flipin{from{transform:scaleX(0);opacity:0}1%{opacity:1}to{transform:none;opacity:1}}
+@keyframes crackl{from{transform:none}25%{transform:translate(-4px,0) rotate(-3deg)}50%{transform:translate(-5px,2px) rotate(-4deg)}}@keyframes crackr{from{transform:none}25%{transform:translate(4px,0) rotate(3deg)}50%{transform:translate(5px,2px) rotate(4deg)}}
+@keyframes fade{from{opacity:0}}@keyframes pop{from{transform:scale(2.4);opacity:0}}
 @keyframes stamp{from{transform:scale(1.18);opacity:0}}
 
 @media (max-width:374px){.war{font-size:14px}.war .btn{font-size:16px;padding:0 13px}.war .bank span{font-size:16px}.tab h2{font-size:18px}.who{min-width:116px}.pl{padding:0 5px}.g{width:29px;height:29px}}
-@media (max-height:760px){.sheet.land{max-height:66%}.sheet.land.mine{max-height:53%}.bt{height:90px}.roll{top:4px}.roll .die{width:27px;height:27px}.roll em{margin-top:2px}.bt .art .ic{width:38px;height:38px}.mid{min-height:108px}.side{padding:6px 12px;gap:5px}}
+@media (max-height:760px){.sheet.land{max-height:66%}.sheet.land.mine{max-height:53%}.bt{height:78px;gap:1px;padding:2px}.roll{top:3px}.roll .die{width:26px;height:26px}.roll em{margin-top:1px;font-size:12px}.bt .art .ic{width:40px;height:40px}.r1 .bt{height:104px}.r1 .bt .art .ic{width:54px;height:54px}.side{padding:6px 12px;gap:9px}.side.def{padding-bottom:14px}.battle>header{padding:7px 14px}.battle>footer{padding:8px 14px calc(12px + var(--sab))}.over .side h3{display:none}.over .rd{font-size:23px}}
 @media (min-width:600px){.sheet,.toast{left:50%;right:auto;width:480px;margin-left:-240px}.battle{left:50%;right:auto;width:480px;margin-left:-240px}}
 
 /* ---- the three steps of a turn, always in view ---- */
@@ -314,6 +344,18 @@
 .truce{display:flex;gap:10px;align-items:flex-start}.truce p{flex:1}.truce p b{font-size:17px}.truce .res{display:inline-flex;vertical-align:-3px;margin-right:4px}
 .truce+.quiet,.quiet+.quiet{margin-top:8px}.cards+.truce,.detail+.truce{margin-top:12px}
 .sheet.rival .foot{justify-content:flex-end}.sheet.rival .foot .btn{flex:1}.war .sheet.rival .ghost{background:#fff}
+
+/* ---- while you waited ---- */
+.recap{background:var(--film);border:2px solid var(--ink);border-radius:4px;overflow:hidden}
+.recap header{display:flex;align-items:center;justify-content:space-between;background:var(--ink);color:#fff;padding-left:12px;height:34px}.recap header h3{font-size:15px}
+.war .recap .x{display:grid;place-items:center;flex:none;width:46px;position:relative}.recap header .x{height:34px;min-height:0!important}.recap header .x::after{content:"";position:absolute;inset:0 0 -6px -10px}
+.war .rl{display:flex;align-items:center;gap:9px;width:100%;min-height:40px;padding:5px 10px;text-align:left;font-size:14px;line-height:1.25}.rl+.rl{border-top:1px solid var(--line)}
+.war .rl.bad{background:var(--bad);color:#fff;font-size:15px}.rl.bad+.rl{border-top-color:transparent}.rl.bad+.rl.bad{border-top-color:#C98A7C}
+.cs{display:flex;flex:none;gap:2px}.cs i{display:grid;place-items:center;width:22px;height:22px;background:var(--pc);color:var(--pi);border-radius:2px}.rl.bad .cs i{outline:1.5px solid #fff}
+.rt{flex:1;min-width:0;overflow-wrap:anywhere}.rt small{display:block;font-size:13px;line-height:1.2;color:var(--soft)}.rl.bad .rt small{color:#fff}
+.recap.one{display:flex;align-items:stretch}.recap.one .rl{flex:1;min-width:0}.war .rw{flex:none;padding:0 12px;font-weight:800;text-decoration:underline;text-underline-offset:3px;border-left:1px solid var(--line)}.recap.one .x{border-left:1px solid var(--line)}
+/* it makes room for a sheet, and for an arrow on its way */
+.war:has(.sheet.on) .recap,.war:has(.aim.on) .recap{visibility:hidden}
 
 /* ---- online ---- */
 .who .clk{margin-left:8px;font-weight:800;font-variant-numeric:tabular-nums}.who .clk.low{background:#fff;color:var(--bad);padding:0 5px;border-radius:2px}

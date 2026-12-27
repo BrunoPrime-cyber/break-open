@@ -498,7 +498,7 @@ function createApp(opts = {}) {
     } else if (b.op === 'leave') {
       vacate(room, seat);
     } else {
-      if (seat.id !== room.hostId) throw new Refused('hostOnly', 403);
+      if (seat.id !== room.hostId && b.op !== 'again') throw new Refused('hostOnly', 403);
       if (b.op === 'settings') {
         if (room.status !== 'lobby') throw new Refused('running');
         changeSettings(room, b.settings);
@@ -510,7 +510,9 @@ function createApp(opts = {}) {
         if (!target || target === seat || !isHuman(target)) throw new Refused('pickPlayer');
         vacate(room, target);
       } else if (b.op === 'again') {
+        if (room.status === 'lobby') return { ok: true }; // anybody may open the room for the next match; whoever asks later finds it open
         if (room.status !== 'over') throw new Refused('running');
+        if (!room.seats.some((s) => s.id === room.hostId && s.stream)) room.hostId = seat.id; // the host's phone is gone: whoever asks starts the match
         room.status = 'lobby';
         room.state = null;
         room.undo = null;

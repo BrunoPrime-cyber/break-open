@@ -13,6 +13,8 @@
        options: {color, old, keep, silent, still}  keep = badge that a capture must not cover, still = sound only
    Feel.dice(rolls, element, {color, hold}) -> Promise once they lie still. rolls: [4, 6] or the hits of a round;
        each die ends on exactly the number given. With need/hit, dice that hit are ringed and the others dim.
+   Feel.stage(box, {...})  the battle screen's own effects, see there.
+   Feel.moment(host, {...})  a capital won or lost, over the whole screen.
    Feel.clear()   Feel.calm = true|false|null (null follows the phone)   Feel.buzz = true|false   (both remembered)  */
 (function (root) {
   'use strict';
@@ -234,6 +236,115 @@
     return wait(quiet ? fall : fall + 90).then(() => { feel('dice'); });
   }
 
+  /* ---------- battle stage: every kind of troop attacks in its own way ----------
+     Small elements over the battle screen. Only transform and opacity move, so even a weak phone keeps up.
+     Feel.stage(box, {card(id) -> element, unit(id) -> troop data, side(id) -> 'atk'|'def', color(side), hold(ms) -> Promise, off() -> true once skipped})
+       .enter(ids)                          the attackers arrive, each in its own way
+       .volley(hits, k, onHit) -> Promise   one side fires. onHit(h) when a shot lands. k = 1, or less to go faster
+       .fall(ids)   .pause(on)   .clear() */
+  const WAY = { INF: 'rifle', RKT: 'rocket', TNK: 'cannon', ART: 'shell', AIR: 'bomb', PAR: 'drop' };
+  const wayOf = u => WAY[u.base || u.id] || { rocket: 'rocket', artillery: 'shell' }[u.sound] || { vehicle: 'cannon', air: 'bomb' }[u.kind] || 'rifle';
+  const star = (n, R, r, turn2) => { let d = ''; for (let i = 0; i < n * 2; i++) { const a = (i / n) * Math.PI + (turn2 || 0), z = i % 2 ? r : R * (i % 4 ? 0.82 : 1); d += (i ? 'L' : 'M') + (24 + Math.cos(a) * z).toFixed(1) + ' ' + (24 + Math.sin(a) * z).toFixed(1); } return d + 'z'; };
+  const pic = (w, h, body) => `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%">${body}</svg>`;
+  const ART = {
+    shots: pic(10, 46, `<g stroke-linecap="round"><path stroke="${INK}" stroke-width="7.500" d="M5 5v5M5 20v5M5 36v5"/><path stroke="#fff" stroke-width="4" d="M5 5v5M5 20v5M5 36v5"/></g>`),
+    slug: pic(14, 26, `<path fill="#fff" stroke="${INK}" stroke-width="2" d="M7 1.500c3.500 3 5 7 5 11.500v11H2V13C2 8.500 3.500 4.500 7 1.500z"/>`),
+    ball: pic(20, 20, `<circle cx="10" cy="10" r="8.500" fill="${INK}" stroke="#fff" stroke-width="2.500"/>`),
+    boom: pic(48, 48, `<path fill="${INK}" d="${star(9, 24, 13)}"/><path fill="#fff" d="${star(9, 20.5, 10.5)}"/><path fill="${GOLD}" d="${star(9, 11, 6)}"/>`),
+    ring: pic(48, 48, `<circle cx="24" cy="24" r="21" fill="none" stroke="#fff" stroke-width="3.500"/>`),
+    dust: pic(48, 48, `<g fill="#D6D2C2"><circle cx="17" cy="27" r="11"/><circle cx="31" cy="28" r="10"/><circle cx="24" cy="18" r="11"/></g>`),
+    shield: pic(48, 48, `<path fill="#fff" stroke="${INK}" stroke-width="3" stroke-linejoin="round" d="M24 3 43 9v14c0 11-7 18.500-19 22.500C12 41.500 5 34 5 23V9z"/>`)
+  };
+  function stage(box, o) {
+    const layer = doc.createElement('div'); layer.className = 'fx'; layer.setAttribute('aria-hidden', 'true'); box.appendChild(layer);
+    const anims = new Set(), slip = 'translate' in doc.documentElement.style; let pos = {}, k = 1, held = false;
+    const run = (e, frames, ms, more) => { if (!e || !e.animate) return null; let a; try { a = e.animate(frames, Object.assign({ duration: ms * k, easing: 'linear', fill: 'both' }, more)); } catch (x) { return null; } anims.add(a); a.onfinish = a.oncancel = () => anims.delete(a); if (held) a.pause(); return a; };
+    /* one thing in the air, w x h pixels, gone when its flight is over */
+    function fly(art, w, h, frames, ms, more) {
+      const e = doc.createElement('i'); e.style.cssText = `width:${w}px;height:${h}px;margin:${-h / 2}px 0 0 ${-w / 2}px;${more && more.delay ? 'opacity:0;' : ''}${more && more.css || ''}`;      // waiting for its turn: unseen
+      e.innerHTML = ART[art] || art; layer.appendChild(e);
+      const a = run(e, frames.map(([x, y, turn3, sx, op, sy]) => ({ transform: `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) rotate(${(turn3 || 0).toFixed(3)}rad) scale(${sx == null ? 1 : sx},${sy == null ? sx == null ? 1 : sx : sy})`, opacity: op == null ? 1 : op })), ms, { easing: more && more.easing || 'linear', delay: (more && more.delay || 0) * k, fill: more && more.delay ? 'forwards' : 'both' });
+      if (a) a.finished.then(() => e.remove(), () => e.remove()); else e.remove(); return e;
+    }
+    const jolt = (e, frames, ms) => { if (slip && e) run(e, frames.map(f => ({ translate: f })), ms, { fill: 'none', easing: 'ease-out' }); };
+    const measure = () => { const b = box.getBoundingClientRect(); pos = {}; return id => { if (!pos[id]) { const c = o.card(id); if (!c) return null; const r = c.getBoundingClientRect(); pos[id] = { x: r.left + r.width / 2 - b.left, y: r.top + r.height / 2 - b.top, w: r.width, h: r.height, c, art: c.querySelector('.art') }; } return pos[id]; }; };
+    const tint = side => `color:${o.color(side)}`, icon = id => root.Icons.svg(id, { size: 40, cls: 'lit' });
+    const tag = (at, text, cls) => fly(`<b class="${cls || ''}">${text}</b>`, 90, 26, [[at.x, at.y + 4, 0, 0.7, 0], [at.x, at.y - 12, 0, 1.15], [at.x, at.y - 16, 0, 1], [at.x, at.y - 18, 0, 1], [at.x, at.y - 24, 0, 1, 0]], 760);
+    const boom = (x, y, size2, late) => fly('boom', size2, size2, [[x, y, 0, 0.35, 1], [x, y, 0.25, 1, 1], [x, y, 0.35, 1.12, 0]], 340, { delay: late });
+
+    /* each way of attacking: starts the movement and says how many milliseconds until it lands */
+    const ATTACK = {
+      // steps out, fires a burst
+      rifle(a, s, z, up, ang) { jolt(a.art, ['0 0', `0 ${up * 7}px`, `0 ${up * 4}px`, '0 0'], 240); fly('shots', 10, 46, [[s.x, s.y, ang, 0.5, 1], [z.x, z.y, ang, 1, 1]], 200); return 200; },
+      // the rocket gathers speed and leaves a trail of smoke
+      rocket(a, s, z, up, ang, h, side) {
+        const D = Math.hypot(z.x - s.x, z.y - s.y), ease = 'cubic-bezier(.5,.05,.9,.6)'; jolt(a.art, ['0 0', `0 ${-up * 8}px`, '0 0'], 260); fly('dust', 40, 40, [[s.x, s.y, 0, 0.4, 0.9], [s.x, s.y - up * 14, 0, 1.2, 0]], 380);
+        const y = s.y - D / 2, foot = 'transform-origin:50% 100%;'; // turned and stretched from the launcher
+        fly('<u></u>', 7, D, [[s.x, y, ang, 1, 0.75, 0], [s.x, y, ang, 1, 0.75, 1]], 340, { easing: ease, css: foot }); fly('<u></u>', 7, D, [[s.x, y, ang, 1, 0.75], [s.x, y, ang, 2, 0, 1]], 260, { delay: 340, css: foot });
+        fly(icon('RKT'), 34, 34, [[s.x, s.y, ang - Math.PI / 4, 0.8, 1], [z.x, z.y, ang - Math.PI / 4, 1, 1]], 340, { easing: ease, css: tint(side) }); return 340;
+      },
+      // rolls forward, then a flat fast shot that throws it back
+      cannon(a, s, z, up, ang) { jolt(a.c, ['0 0', `0 ${up * 13}px`, `0 ${up * 3}px`, '0 0'], 460); fly('slug', 14, 26, [[s.x, s.y + up * 12, ang, 1, 1], [z.x, z.y, ang, 1, 1]], 140, { delay: 130 }); boom(s.x, s.y + up * 12, 34, 120); return 270; },
+      // high and slow: the shell grows as it rises towards you, and shrinks as it comes down
+      shell(a, s, z, up) { jolt(a.art, ['0 0', `0 ${-up * 9}px`, '0 0'], 340); fly('dust', 44, 44, [[s.x, s.y, 0, 0.4, 0.9], [s.x, s.y + up * 16, 0, 1.2, 0]], 360); const bow = (z.x < s.x ? -1 : 1) * 26, at = [0, 0.25, 0.5, 0.75, 1]; fly('ball', 18, 18, at.map(t => [s.x + (z.x - s.x) * t + bow * 4 * t * (1 - t), s.y + (z.y - s.y) * t, 0, 0.8 + 2 * 4 * t * (1 - t) * 0.5, 1]), 460); return 460; },
+      // the plane itself leaves, crosses the target, lets go of a bomb and flies on
+      bomb(a, s, z, up, ang, h, side, again) {
+        const D = Math.hypot(z.x - s.x, z.y - s.y) || 1, more = 1 + 260 / D, ms = 330 * more, ex = s.x + (z.x - s.x) * more, ey = s.y + (z.y - s.y) * more;
+        if (!again) { if (a.art) run(a.art, [{ opacity: 0.15 }, { opacity: 0.15, offset: 0.8 }, { opacity: 1 }], 760, { fill: 'none' }); fly(icon('AIR'), 58, 58, [[s.x, s.y, ang, 0.8, 1], [z.x, z.y, ang, 1.35, 1], [ex, ey, ang, 1.5, 0]], ms, { css: tint(side) }); }
+        fly('ball', 16, 16, [[z.x, z.y - up * 40, 0, 1.7, 1], [z.x, z.y, 0, 0.6, 1]], 130, { delay: 270 + (again ? 90 : 0) }); return again ? 490 : 400;
+      },
+      // jumps off its own card and comes down on the enemy under a canopy
+      drop(a, s, z, up, ang, h, side) { if (a.art) run(a.art, [{ opacity: 1 }, { opacity: 0.15, offset: 0.2 }, { opacity: 0.15, offset: 0.8 }, { opacity: 1 }], 700, { fill: 'none' }); fly(icon('PAR'), 46, 46, [[s.x, s.y, 0, 0.8, 1], [s.x + (z.x - s.x) * 0.55, Math.min(s.y, z.y) - 34, -0.22, 1.35, 1], [z.x - 6, z.y - 30, 0.16, 1.15, 1], [z.x, z.y - 4, 0, 0.9, 1]], 440, { css: tint(side) }); return 440; }
+    };
+    const SIZE = { rifle: 42, rocket: 74, cannon: 62, shell: 84, bomb: 84, drop: 54 };
+
+    function land2(h, z, end, way, side, onHit, seen2) {
+      if (!h.hit) { fly('dust', 26, 26, [[end.x, end.y, 0, 0.5, 0.9], [end.x, end.y - 8, 0, 1.1, 0]], 300); return; }
+      if (h.soaked) { fly('shield', 52, 52, [[z.x, z.y, 0, 0.5, 1], [z.x, z.y, 0, 1.15, 1], [z.x, z.y, 0, 1.05, 1], [z.x, z.y, 0, 1.3, 0]], 560); tag(z, 'Armour'); if (seen2.n++ < 2) say('hit', { rate: 1.7, gain: 0.8 }); onHit(h); return; }
+      const push = side === 'atk' ? -1 : 1; boom(end.x, end.y, SIZE[way]); if (way === 'shell' || way === 'bomb') fly('ring', 90, 90, [[z.x, z.y, 0, 0.3, 1], [z.x, z.y, 0, 1.25, 0]], 420);
+      jolt(z.c, ['0 0', `-3px ${push * 6}px`, `3px ${-push * 2}px`, '0 0'], 260); tag(z, '−' + (h.dmg || 1), h.dead ? 'out' : ''); if (seen2.n++ < 2) say('hit'); feel('hit'); onHit(h);
+    }
+    return {
+      enter(ids) {
+        if (calm() || !slip) return;
+        ids.forEach((id, i) => { const c = o.card(id), up = o.side(id) === 'atk' ? 1 : -1, way = wayOf(o.unit(id)); if (!c) return;
+          const from = { drop: ['-10px -220px', '8px -90px'], bomb: [`0 ${up * 260}px`, `0 ${-up * 10}px`], cannon: ['-130% 0', '6px 0'], shell: ['130% 0', '-4px 0'], rocket: [`0 ${up * 90}px`, `0 ${up * 20}px`], rifle: [`0 ${up * 60}px`, `0 ${up * 10}px`] }[way];
+          run(c, [{ translate: from[0], opacity: 0 }, { translate: from[1], opacity: 1, offset: 0.7 }, { translate: '0 0', opacity: 1 }], 620, { easing: 'cubic-bezier(.2,.7,.3,1)', delay: i * 45, fill: 'backwards' }); });
+      },
+      async volley(hits, speed, onHit) {
+        k = speed || 1; const at = measure(), plan = [], n = hits.length, gap = n > 1 ? Math.min(110, 260 / (n - 1)) : 0, guns = [], seen2 = { n: 0 }, drawn2 = {};
+        const still2 = calm(); if (still2) layer.textContent = '';
+        const put = (w, hh, x, y, turn3, html) => { const q = doc.createElement('i'); q.innerHTML = html; q.style.cssText = `width:${w}px;height:${hh}px;margin:${-hh / 2}px 0 0 ${-w / 2}px;transform:translate(${x}px,${y}px) rotate(${turn3}rad)`; layer.appendChild(q); };
+        hits.forEach((h, i) => {
+          const a = at(h.by), z = at(h.target); if (!a || !z) { plan.push([0, () => onHit(h)]); return; }
+          const side = o.side(h.by), up = side === 'atk' ? -1 : 1, way = wayOf(o.unit(h.by)), aside = (i % 2 ? 1 : -1) * (z.w / 2 + 4), s = { x: a.x - (a.w > 80 ? 26 : 0), y: a.y + up * 14 }, e = h.hit ? { x: z.x + (i % 3 - 1) * 7, y: z.y - 6 } : { x: z.x + aside, y: z.y + up * 8 };
+          const fire = () => { const g = root.Sound && root.Sound.fire(o.unit(h.by)); if (g && !guns.includes(g) && guns.length < 3) { guns.push(g); say(g, { gain: 1 - guns.length * 0.12, pan: clamp((a.x / (box.clientWidth || 360) - 0.5) * 1.2, -0.6, 0.6) }); } };
+          if (still2) { plan.push([0, () => { fire(); if (h.hit) { const D = Math.hypot(e.x - s.x, e.y - s.y); put(5, D, (s.x + e.x) / 2, (s.y + e.y) / 2, Math.atan2(e.x - s.x, s.y - e.y), '<u></u>'); put(90, 26, z.x, z.y - 14, 0, `<b class="${h.dead ? 'out' : ''}">${h.soaked ? 'Armour' : '−' + (h.dmg || 1)}</b>`); } onHit(h); }]); return; }   // nothing moves: a line from who fired to who was hit
+          const key = h.by + '>' + h.target, again = drawn2[key]; drawn2[key] = 1;
+          plan.push([i * gap, () => { fire(); const ms = ATTACK[way](a, s, e, up, Math.atan2(e.x - s.x, s.y - e.y), h, side, again); plan.push([i * gap + ms, () => land2(h, z, e, way, side, onHit, seen2)]); }]);
+        });
+        let now = 0; while (plan.length) { plan.sort((p, q) => p[0] - q[0]); const [t, f] = plan.shift(); if (t > now) { await o.hold((t - now) * k); now = t; } if (o.off()) break; f(); }
+        return now * k;
+      },
+      fall(ids) { if (!ids.length) return; const at = measure(); say('lost'); feel('loss'); if (!calm()) ids.forEach(id => { const z = at(id); if (z) [[-20, 6], [18, 0]].forEach(([x, y], i) => fly('dust', 60, 60, [[z.x + x, z.y + y, 0, 0.5, 0.9], [z.x + x * 1.5, z.y + y - 20, 0, 1.4, 0]], 480 + i * 60)); }); },
+      pause(on) { held = on; anims.forEach(a => { try { on ? a.pause() : a.play(); } catch (e) { /* over already */ } }); },
+      clear() { [...anims].forEach(a => { try { a.cancel(); } catch (e) { /* over already */ } }); anims.clear(); layer.textContent = ''; }
+    };
+  }
+
+  /* ---------- a capital changes hands: the whole screen, for a moment ----------
+     Feel.moment(host, {won, from, to: css colours, ink: colour of the star on "to", title, text, have, all, button}) -> Promise, resolves with a tap or by itself */
+  function moment(host, o) {
+    const pic2 = root.Icons.svg('capital', { size: 96 }), coin = (cls, c, i) => `<span class="coin ${cls}" style="background:${c};color:${i || '#fff'}">${pic2}</span>`, d = doc.createElement('div');
+    d.className = `moment ${o.won ? 'won' : 'lost'}${calm() ? ' still' : ''}`; d.setAttribute('role', 'alertdialog'); d.setAttribute('aria-label', o.title); d.style.setProperty('--to', o.to);
+    let rays = ''; for (let i = 0; i < 12; i++) rays += `<path d="M100 100 92.500 0h15z" transform="rotate(${i * 30} 100 100)"/>`;
+    d.innerHTML = `<div class="show">${o.won ? `<svg class="rays" viewBox="0 0 200 200" aria-hidden="true">${rays}</svg>` : ''}${coin('new', o.to, o.ink)}${o.won ? coin('old', o.from, o.fromInk) : coin('old l', o.from, o.fromInk) + coin('old r', o.from, o.fromInk)}</div>
+      <h2>${o.title}</h2><p>${o.text}</p><div class="tally" aria-label="${o.have} of ${o.all} capitals">${Array.from({ length: o.all }, (_, i) => `<span class="${i < o.have ? 'on' : ''}${o.won && i === o.have - 1 ? ' fresh' : ''}">${root.Icons.svg('capital', { size: 26 })}</span>`).join('')}<b>${o.have} of ${o.all} capitals</b></div><button class="btn">${o.button || 'Go on'}</button>`;
+    host.appendChild(d); say(o.won ? 'capital' : 'loss'); feel(o.won ? 'capital' : 'warning');
+    const t0 = Date.now(), b = d.querySelector('button'); b.focus({ preventScroll: true });
+    return new Promise(ok => { let over = false; const close = () => { if (over) return; over = true; clearTimeout(t); d.classList.add('gone'); setTimeout(() => d.remove(), calm() ? 0 : 180); ok(); }, t = setTimeout(close, o.won ? 5000 : 10000); d.addEventListener('click', e => { e.stopPropagation(); if (Date.now() - t0 > 450) close(); }); });
+  }
+
   /* ---------- sound and vibration ---------- */
   const say = (name, o) => (root.Sound ? root.Sound.play(name, o) : false);
   const PULSE = { hit: 14, loss: [24, 30, 40], capture: [18, 40, 30], capital: [30, 50, 30, 50, 80], promotion: [10, 40, 16], dice: 10, warning: [40, 60, 40], turn: 20, buy: 8 };
@@ -301,7 +412,7 @@
   root.Feel = {
     setup(o) { Object.keys(set).forEach(k => { if (o && o[k] !== undefined) set[k] = o[k]; }); },
     play(ev, el, o) { try { return play(ev, el, o); } catch (e) { root.Feel.error = String(e && e.stack || e); return Promise.resolve(); } }, // an effect must never stop the game
-    dice, clear() { fxs.slice().forEach(end); },
+    dice, stage, moment, clear() { fxs.slice().forEach(end); },
     get calm() { return calm(); }, set calm(v) { calmPick = v == null ? null : !!v; save(); },
     get buzz() { return buzz; }, set buzz(v) { buzz = !!v; save(); if (!buzz && root.navigator.vibrate) root.navigator.vibrate(0); },
     get canBuzz() { return !!(root.navigator && root.navigator.vibrate); }, get busy() { return fxs.length; },
