@@ -10,7 +10,35 @@ function phone(url) {
   const box = {}, storage = { getItem: (k) => box[k] || null, setItem: (k, v) => { box[k] = v; }, removeItem: (k) => { delete box[k]; } }, p = { v: null, st: null, box, storage };
   p.net = Net.create({ url, storage, onView: (v) => { p.v = v; raw = JSON.stringify(v); p.check && p.check(v); }, onStatus: (s) => { p.st = s.state; } }); return p;
 }
-const full = (v) => { const g = v.game, m = DATA[g.map]; return { ...g.state, rng: 1, data: { map: { ...m, territories: m.territories.map((x) => ({ ...x, capital: g.homes.includes(x.id) })) }, troops: DATA.troops, rules: { ...DATA.rules, capitalsToWin: g.homes.length } } }; };
+const full = (v) => { const g = v.game, m = DATA[g.map]; return { ...g.state, rng: 1, data: { map: { ...m, territories: m.territories.map((x) => ({ ...x, capital: g.homes.includes(x.id) })) }, troops: Engine.arm(DATA.troops, DATA.factions), factions: DATA.factions, rules: { ...DATA.rules, capitalsToWin: g.homes.length } } }; };
+// the three armies: choosing one online, and what they do to the rules
+async function armies(url) {
+  const F = DATA.factions, [A, B, C] = F.map((f) => f.id), a = phone(url), b = phone(url), bad = phone(url);
+  t('a wrong army is refused when a room is made', (await fails(() => bad.net.newRoom('X', {}, 'nobody'))) === 'err.online.badMessage');
+  await a.net.newRoom('A', { seats: 5 }, C); await until(() => a.v); await b.net.join(a.v.room.code, 'B'); await until(() => b.v && a.v.room.seats.length === 2); const of = (v) => v.room.seats.map((s) => s.faction).join();
+  t('the chosen army arrives, and who did not choose has one', of(a.v) === [C, A].join());
+  await b.net.room('faction', { faction: B }); t('everyone sees a new choice', await until(() => of(a.v) === [C, B].join() && of(b.v) === [C, B].join())); await b.net.room('faction', { faction: C }); t('two may pick the same', await until(() => of(a.v) === [C, C].join()));
+  for (const x of ['nobody', '__proto__', 3, null, undefined, [A]]) t('refused army ' + JSON.stringify(x), (await fails(() => b.net.room('faction', { faction: x }))) === 'err.online.badMessage'); t('the choice stays', of(b.v) === [C, C].join());
+  await a.net.room('start'); await until(() => a.v.game && b.v.game); const P = a.v.game.state.players; t('the match has the chosen armies', P[a.v.me.player].faction === C && P[b.v.me.player].faction === C && P.every((p) => F.some((f) => f.id === p.faction)));
+  t('no change during a match', (await fails(() => a.net.room('faction', { faction: A }))) === 'err.online.running'); a.net.close(); b.net.close();
+  // the rules alone
+  const homes = ['wells', 'frozen', 'honey'], game = (more, picks = []) => Engine.newGame({ map: { ...DATA.realm, territories: DATA.realm.territories.map((x) => ({ ...x, capital: homes.includes(x.id) })) }, troops: DATA.troops, rules: { ...DATA.rules, capitalsToWin: 3, homeBoost: {} }, seed: 'armies', players: [0, 1, 2].map((i) => ({ name: 'P' + i, color: '#000', bot: true, ...(picks[i] ? { faction: picks[i] } : {}) })), ...more });
+  const chance = (s0) => { const r = Engine.rng('dice'), of = (l) => l[Math.floor(r() * l.length)]; let s = s0; for (let i = 0; i < 900 && s.phase !== 'over'; i++) { const l = Engine.legal(s), q = r(), m = l.moves.length && of(l.moves), b = l.buy.length && of(l.buy); s = Engine.apply(s, b && q < .5 ? { type: 'buy', unit: b.unit, at: of(b.territories) } : m && q < .85 ? { type: m.kind, from: m.from, to: m.to, units: (m.needs || m.units).slice(0, m.max) } : { type: 'next' }).state; } return s; };
+  const print = (s) => require('crypto').createHash('sha256').update(JSON.stringify([s.territories, s.players.map((p) => p.res), s.rng, s.turn, s.player, s.phase, s.winner])).digest('hex').slice(0, 16);
+  t('without armies the game is what it was', print(chance(game())) === '899d26f60880e676' && JSON.stringify(game()) === JSON.stringify(game({ factions: F })) && !JSON.stringify(game()).includes('faction'));
+  t('a wrong army cannot start', /no army/.test(await fails(() => game({ factions: F }, ['nobody']))));
+  let s = game({ factions: F }, [A, B, C]); const own = F.map((f) => f.troop);
+  t('starting troops are the army’s own', own.every((u, i) => homes.some((h) => s.territories[h].owner === i && !s.territories[h].troops.some((x) => x.unit === u.base))));
+  s = { ...s, players: s.players.map((p) => ({ ...p, res: { food: 20, steel: 20, oil: 20, money: 20 } })) };
+  { const lands = (i) => Object.values(s.territories).filter((x) => x.owner === i), full = homes.find((h) => s.territories[h].owner === 2), move = (i, at) => Engine.legal({ ...s, player: i }).moves.filter((m) => m.from === at);
+    t('strengths and weaknesses work', lands(0).every((x) => x.troops.every((q) => q.xp === 3)) && lands(1).every((x) => x.troops.every((q) => q.xp === 0)) && Object.entries(s.territories).filter(([, x]) => x.owner === 1).length === Object.values(Engine.income(s, 1).from.territories).reduce((x, y) => x + y, 0)
+      && move(2, full).some((m) => m.max === Math.min(5, 6 - s.territories[m.to].troops.length)) && homes.filter((h) => h !== full).every((h) => move(s.territories[h].owner, h).every((m) => m.max <= 4)));
+    const paid = (i) => { const at = Object.keys(s.territories).find((id) => s.territories[id].owner === i && s.territories[id].troops.length < 6), r = Engine.apply({ ...s, player: i, phase: 'buy' }, { type: 'buy', unit: 'INF', at }).state; return 20 - r.players[i].res.food; }, usual = DATA.troops.units.find((u) => u.id === 'INF').cost.food; t('each pays its own price', F.every((f, i) => paid(i) === usual + ((f.cost.INF || {}).food || 0))); }
+  own.forEach((u, i) => { const l = Engine.legal({ ...s, player: i, phase: 'buy' }).buy.map((x) => x.unit); t(F[i].name + ' buys six kinds, one its own', l.length === 6 && l.includes(u.id) && !l.includes(u.base)); });
+  const at = Object.keys(s.territories).find((id) => s.territories[id].owner === 0 && s.territories[id].troops.length < 6); t('nobody else’s troop can be bought', (await fails(() => Engine.apply(s, { type: 'buy', unit: own[1].id, at }))) !== '' && (await fails(() => Engine.apply(s, { type: 'buy', unit: own[0].base, at }))) !== '' && (await fails(() => Engine.apply(s, { type: 'buy', unit: own[0].id, at }))) === '');
+  s = game({ factions: F }, [A, B, C]); const got = {}; for (let i = 0; i < 9000 && s.phase !== 'over'; i++) { const r = Engine.apply(s, Bots.next(s, { level: 'normal', style: Bots.styles[s.player], seed: 5 })); s = r.state; for (const e of r.events) if (e.type === 'buy') got[e.troop.unit] = 1; }
+  t(`all three armies in one match, to the end (round ${s.turn}, bots bought ${Object.keys(got).join(' ')})`, s.phase === 'over' && own.some((u) => got[u.id]));
+}
 const mine = (p) => p.v.game && p.v.room.status === 'playing' && p.v.game.waiting.includes(p.v.me.player) && !p.v.game.botFinishing;
 const fails = async (work) => { try { await work(); return ''; } catch (e) { return e.code || String(e); } };
 (async () => {
@@ -48,6 +76,7 @@ const fails = async (work) => { try { await work(); return ''; } catch (e) { ret
   { const a = phone(url), b = phone(url); await a.net.newRoom('A', { seats: 3 }); await until(() => a.v); await b.net.join(a.v.room.code, 'B'); await until(() => a.v.room.seats.length === 2); await a.net.room('start'); const me = await until(() => [a, b].find((p) => p.v.game && mine(p))); await me.net.send({ type: 'fortify' }); await until(() => me.v.game.state.phase === 'fortify'); await wait(200); const was = JSON.stringify(me.v.game.state.territories), homes = me.v.game.homes.join(), code = me.v.room.code;
     await app.stop(); await wait(300); app = createApp({ settings: quick, saveKey: KEY }); await app.start(port, '127.0.0.1'); const v0 = me.v; await until(() => me.v !== v0 && me.st === 'online' && !me.v.game.paused, 20000); t('match is back after a restart', me.v.room.code === code && JSON.stringify(me.v.game.state.territories) === was && me.v.game.homes.join() === homes && me.v.game.state.phase === 'fortify');
     await me.net.send({ type: 'end' }); t('and goes on', await until(() => !mine(me))); a.net.close(); b.net.close(); }
+  await armies(url);
   // truces: the rules
   { const m = DATA.realm, homes = DATA.starts.realm[4][0], game = (n, rules) => Engine.newGame({ map: { ...m, territories: m.territories.map((x) => ({ ...x, capital: homes.slice(0, n).includes(x.id) })) }, troops: DATA.troops, rules: { ...DATA.rules, capitalsToWin: n, ...rules }, players: Array.from({ length: n }, (_, i) => ({ name: 'P' + i, color: '#000', bot: true })), seed: 5 });
     const act = (s, type, who) => Engine.apply(s, { type, who }), code = (s, a) => { try { Engine.apply(s, a); return ''; } catch (e) { return e.code; } }, pass = (s) => { const ev = []; for (const p = s.player; s.player === p && s.phase !== 'over';) { const r = Engine.apply(s, { type: 'next' }); s = r.state; ev.push(...r.events); } return { s, ev }; };

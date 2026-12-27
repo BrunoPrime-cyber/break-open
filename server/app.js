@@ -92,7 +92,8 @@ function createApp(opts = {}) {
   const dataId = sha(version).slice(0, 12); // a page with another id is out of date and reloads itself
   const known = {
     land: new Set([...data.realm.territories, ...data.world.territories].map((t) => t.id)),
-    unit: new Set(data.troops.units.map((u) => u.id)),
+    unit: new Set(engine.arm(data.troops, data.factions).units.map((u) => u.id)),
+    faction: new Set(data.factions.map((f) => f.id)),
   };
   const rooms = new Map();
   let closing = false;
@@ -129,12 +130,18 @@ function createApp(opts = {}) {
   }
 
   // `hash` is the fingerprint of the phone's own secret token. The token itself is never stored and never sent by the server.
-  function newSeat(room, name, hash) {
+  // Someone who has not chosen gets an army nobody in the room has; bots get any.
+  function anArmy(room, hash) {
+    const free = data.factions.filter((f) => !room.seats.some((s) => s.faction === f.id)), from = hash !== null && free.length ? free.slice(0, 1) : data.factions;
+    return from[crypto.randomInt(from.length)].id;
+  }
+
+  function newSeat(room, name, hash, faction) {
     const taken = new Set(room.seats.map((s) => s.name));
     let n = name;
     for (let i = 2; taken.has(n); i++) n = `${name} ${i}`;
     const seat = {
-      id: crypto.randomBytes(4).toString('hex'), name: n, color: COLORS.find((c) => !room.seats.some((s) => s.color === c)),
+      id: crypto.randomBytes(4).toString('hex'), name: n, color: COLORS.find((c) => !room.seats.some((s) => s.color === c)), faction: faction === undefined ? anArmy(room, hash) : oneOf(faction, known.faction),
       hash, other: null, player: -1, stream: null, goneAt: Date.now(), away: false, open: false, done: new Map(),
     };
     room.seats.push(seat);
@@ -197,7 +204,7 @@ function createApp(opts = {}) {
   function roomInfo(room) {
     return {
       code: room.code, status: room.status, settings: room.settings, host: room.hostId, matchNo: room.matchNo, fault: room.fault,
-      seats: room.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, player: s.player, bot: !isHuman(s), open: s.open, away: s.away, connected: !!s.stream })),
+      seats: room.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, faction: s.faction, player: s.player, bot: !isHuman(s), open: s.open, away: s.away, connected: !!s.stream })),
     };
   }
 
@@ -238,7 +245,7 @@ function createApp(opts = {}) {
   function seal(room) {
     const body = {
       at: Date.now(), code: room.code, v: room.v, matchNo: room.matchNo, status: room.status, settings: room.settings, hostId: room.hostId, homes: room.homes,
-      seats: room.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, hash: s.hash, other: s.other, player: s.player, open: s.open, done: [...s.done.keys()].slice(-3) })),
+      seats: room.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, faction: s.faction, hash: s.hash, other: s.other, player: s.player, open: s.open, done: [...s.done.keys()].slice(-3) })),
       state: room.state ? view.pack(room.state) : null,
     };
     const iv = crypto.randomBytes(12);
@@ -309,12 +316,12 @@ function createApp(opts = {}) {
     }
   }
 
-  const players = (seats) => seats.filter((s) => s.player >= 0).sort((a, b) => a.player - b.player).map((s) => ({ name: s.name, color: s.color, bot: s.hash === null }));
+  const players = (seats) => seats.filter((s) => s.player >= 0).sort((a, b) => a.player - b.player).map((s) => ({ name: s.name, color: s.color, bot: s.hash === null, faction: s.faction }));
   // Only the players' homes are capitals. `homes` is a list of lands; the engine deals them to the players.
   function freshState(seats, mapName, homes, homeBoost) {
     const m = data[mapName];
     return engine.newGame({
-      map: { ...m, territories: m.territories.map((t) => ({ ...t, capital: homes.includes(t.id) })) }, troops: data.troops,
+      map: { ...m, territories: m.territories.map((t) => ({ ...t, capital: homes.includes(t.id) })) }, troops: data.troops, factions: data.factions,
       rules: { ...data.rules, capitalsToWin: homes.length, homeBoost }, players: players(seats), seed: crypto.randomInt(1, 2 ** 31),
     });
   }
@@ -529,6 +536,9 @@ function createApp(opts = {}) {
       const n = cleanName(b.name, seat.name);
       if (others.includes(n)) throw new Refused('nameTaken');
       seat.name = n;
+    } else if (b.op === 'faction') {
+      if (room.status !== 'lobby') throw new Refused('running');
+      seat.faction = oneOf(b.faction, known.faction);
     } else if (b.op === 'leave') {
       if (seat.other && seat.hash === hash) Object.assign(seat, { hash: seat.other, other: null }); // a late message: the same person is already back in from another browser
       else vacate(room, seat);
@@ -593,11 +603,11 @@ function createApp(opts = {}) {
     const room = newRoom(newCode());
     try {
       if (b.settings !== undefined) changeSettings(room, b.settings);
+      room.hostId = newSeat(room, cleanName(b.name, 'Host'), hash, b.faction).id;
     } catch (e) {
       closeRoom(room, 'gone');
       throw e;
     }
-    room.hostId = newSeat(room, cleanName(b.name, 'Host'), hash).id;
     return { code: room.code };
   }
 
@@ -605,7 +615,7 @@ function createApp(opts = {}) {
     const room = getRoom(b.code);
     if (seatOf(room, hash)) return { code: room.code };
     const name = cleanName(b.name, 'Player');
-    if (room.status === 'lobby' && room.seats.length < room.settings.seats) newSeat(room, name, hash);
+    if (room.status === 'lobby' && room.seats.length < room.settings.seats) newSeat(room, name, hash, b.faction);
     else {
       const free = room.seats.filter((s) => s.open), mine = byName(free, name), lost = mine ? null : lostSeat(room, name);
       if (lost) lost.other = hash;

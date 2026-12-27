@@ -46,7 +46,7 @@
 
   /* ---------- look-ups shared by all parts ---------- */
   function makeBook(o) {
-    const units = {}; o.troops.units.forEach((u, i) => { units[u.id] = u; u._i = i; });
+    const units = {}; o.troops.units.forEach((u, i) => { units[u.id] = u; u._i = u.base ? units[u.base]._i + .5 : i; });
     const lands = {}; o.map.territories.forEach(t => { lands[t.id] = t; });
     const book = {
       map: o.map, troops: o.troops, rules: o.rules || {}, me: o.me || 0, units, lands, state: null, legal: null,
@@ -56,6 +56,12 @@
       name: p => p == null ? 'Nobody' : p === book.me ? 'You' : READ.players(book.state)[p].name,
       vars: p => { const c = book.color(p); return `--pc:${c};--pi:${inkOn(c)};--pd:${mix(c, '#101A20', .42)}`; },
       land: id => READ.land(book.state, id) || { owner: null, troops: [] },
+      /* armies (factions): what player p has instead of the common troops and prices. Without an army: the plain six. */
+      army: p => (p == null ? null : (o.factions || []).find(f => f.id === (READ.players(book.state)[p] || {}).faction)) || null,
+      base: id => (units[id] || {}).base || id,
+      list: p => { const a = book.army(p); return o.troops.units.filter(u => !u.base).map(u => a && a.troop.base === u.id ? units[a.troop.id] : u); },
+      price: u => { const c = Object.assign({}, book.unit(u).cost), more = ((book.army(book.me) || {}).cost || {})[u] || {}; for (const r in more) c[r] = (c[r] || 0) + more[r]; return c; },
+      pays: (t, p) => { const most = ((book.army(p) || {}).rules || {}).landPays || 99, extra = t.capital && book.rules.capitalIncome || {}; return RES.reduce((s, r) => { s[r] = Math.min(most, t.income[r] || 0) + (extra[r] || 0); return s; }, {}); },
       cost: u => RES.map(r => [r, (book.unit(u).cost || {})[r] || 0]).filter(x => x[1]),
       costSum: u => book.cost(u).reduce((a, x) => a + x[1], 0) || 1,
       rank: xp => { const r = o.troops.ranks || []; let k = 0; r.forEach((q, i) => { if ((xp || 0) >= q.xp) k = i; }); return k; },
@@ -77,9 +83,9 @@
         const T = book.land(from).troops, worth = id => { const t = T.find(q => q.id === id); return t ? book.costSum(t.unit) * 10 + t.hp : 0; };
         const ids = m.units.slice().sort((a, b) => worth(b) - worth(a)), go = ids.slice(0, m.max == null ? ids.length : m.max);
         if (m.needs && m.needs.length && go.length && !go.some(i => m.needs.includes(i))) go[go.length - 1] = ids.find(i => m.needs.includes(i));
-        /* guns cannot hold land: unless the player picks otherwise, one fighter stays with them */
+        /* guns cannot hold land: unless the player picks otherwise, one fighter stays with them. An army that may leave nobody behind still keeps one in a capital. */
         const fights = i => book.unit(T.find(q => q.id === i).unit).capture !== false, stay = T.filter(q => !go.includes(q.id));
-        if (kind !== 'strike' && stay.length && !stay.some(q => fights(q.id)) && go.filter(fights).length > 1) go.splice(go.lastIndexOf(go.filter(fights).pop()), 1);
+        if (kind !== 'strike' && (stay.length ? !stay.some(q => fights(q.id)) : book.lands[from].capital) && go.filter(fights).length > 1) go.splice(go.lastIndexOf(go.filter(fights).pop()), 1);
         return go;
       },
       most: (from, to, kind) => { const m = (book.targets(from)[to] || {})[kind]; return m ? (m.max == null ? m.units.length : m.max) : 0; }
@@ -111,6 +117,10 @@
   /* one troop in one glance: its role, its one ability, whom it beats and who beats it */
   const foes = (book, ids, cls) => ids.map(i => `<span class="g ${cls}">${Icons.svg(i, { size: 22, title: book.unit(i).name })}</span>`).join('');
   const points = (u, book) => `<div class="pw"><p><b>${esc(u.role)}.</b> ${esc(u.power)}</p><div class="vs"><span>Beats</span>${foes(book, u.strong || [], 'w')}<span>Loses to</span>${foes(book, u.weak || [], 'l')}</div></div>`;
+  /* an army in three lines: what it does better, what it does worse, and the one troop only it has */
+  const armyCard = (f, chosen) => !f ? '' : `<div class="army">${chosen ? `<h4>${esc(f.line)}</h4>` : `<h4>${Icons.svg(f.id, { size: 24 })}<span><b>${esc(f.name)}</b>${esc(f.line)}</span></h4>`}
+      <p class="good">${Icons.svg('plus', { size: 15 })}<span><b>Strong:</b> ${esc(f.strong)}</span></p><p class="bad">${Icons.svg('minus', { size: 15 })}<span><b>Weak:</b> ${esc(f.weak)}</span></p><p>${Icons.svg(f.troop.id, { size: 19 })}<span><b>${esc(f.troop.name)}:</b> ${esc(f.troop.short)}</span></p></div>`;
+  const onlyYours = u => u.base ? '<small class="own">Only yours</small>' : '';
   const tab = (book, owner, title, extra) => `<header class="tab" style="${book.vars(owner)}"><h2>${owner == null ? '' : Icons.emblemSvg(owner, 16)}<span>${esc(title)}</span>${extra || ''}</h2><button class="x" data-do="close" aria-label="Close">${Icons.svg('close', { size: 20 })}</button></header>`;
 
   /* ================================================================== MAP
@@ -334,7 +344,7 @@
   }
 
   /* ================================================================== SHEETS (each returns html) */
-  function terrainNote(book, terrain) { const n = ((book.troops.terrain || {})[terrain] || {}).note; return n ? `<p class="gnote">${esc(n)}</p>` : ''; }
+  function terrainNote(book, terrain, owner) { const a = book.army(owner == null ? book.me : owner), n = (a && a.notes || {})[terrain] || ((book.troops.terrain || {})[terrain] || {}).note; return n ? `<p class="gnote">${esc(n)}</p>` : ''; }
   const terrainName = (book, k) => { const n = ((book.troops.terrain || {})[k] || {}).name; return n && n !== k ? n : k === 'open' ? 'Open ground' : k.charAt(0).toUpperCase() + k.slice(1); };
   function troopCard(book, t, owner, o) {
     o = o || {}; const u = book.unit(t.unit);
@@ -384,19 +394,19 @@
     if (!mine && pactWith(book, L.owner)) go = truceLine(book, L.owner) + `<div class="gos"><button class="txt" data-do="rival" data-id="${L.owner}">Break the truce…</button></div>`;
     else if (truceCan(book).offer.includes(L.owner)) go += `<div class="gos"><button class="txt" data-do="rival" data-id="${L.owner}">Offer ${esc(book.name(L.owner))} a truce…</button></div>`;
     const buyable = mine && book.mine() && !book.buyClosed && ui.places().includes(id) && book.free(id) > 0;
-    return tab(book, L.owner, t.name, (t.capital ? Icons.svg('capital', { size: 20, title: 'Capital' + (t.city ? ': ' + t.city : ''), cls: 'capm' }) : '') + `<small>${t.capital && t.founder != null ? (t.founder === book.me ? 'Your home capital' : 'Capital of ' + esc(book.name(t.founder))) + (L.owner !== t.founder ? ', held by ' + esc(L.owner === book.me ? 'you' : book.name(L.owner)) : '') : L.owner == null ? 'No owner' : mine ? 'Yours' : esc(book.name(L.owner))}</small>`) +
-      `<div class="body"><div class="facts"><div class="ter">${Icons.svg(t.terrain, { size: 26 })}<div><div class="tl"><b>${esc(terrainName(book, t.terrain))}</b><span class="inc">Pays ${resLine(t.capital ? RES.reduce((o, q) => (o[q] = (t.income[q] || 0) + ((book.rules.capitalIncome || {})[q] || 0), o), {}) : t.income) || 'nothing'}</span></div>${t.capital ? '<p class="gnote">Capital: pays 1 of everything each turn.</p>' : terrainNote(book, t.terrain)}</div></div>
+    return tab(book, L.owner, t.name, (t.capital ? Icons.svg('capital', { size: 20, title: 'Capital' + (t.city ? ': ' + t.city : ''), cls: 'capm' }) : '') + `<small>${t.capital && t.founder != null ? (t.founder === book.me ? 'Your home capital' : 'Capital of ' + esc(book.name(t.founder))) + (L.owner !== t.founder ? ', held by ' + esc(L.owner === book.me ? 'you' : book.name(L.owner)) : '') : L.owner == null ? 'No owner' : mine ? 'Yours' : esc(book.name(L.owner))}${!mine && book.army(L.owner) ? ', ' + esc(book.army(L.owner).name) : ''}</small>`) +
+      `<div class="body"><div class="facts"><div class="ter">${Icons.svg(t.terrain, { size: 26 })}<div><div class="tl"><b>${esc(terrainName(book, t.terrain))}</b><span class="inc">Pays ${resLine(book.pays(t, L.owner == null ? book.me : L.owner)) || 'nothing'}</span></div>${t.capital ? '<p class="gnote">Capital: pays 1 of everything each turn.</p>' : terrainNote(book, t.terrain, L.owner)}</div></div>
       <p class="tl cont">${continentLine(book, t)}</p></div>
-      <div class="cards">${cards}${mine ? (buyable && empty ? `<button class="tc slot buy" data-do="buyat" data-id="${id}"><span class="face">${Icons.svg('plus', { size: 22 })}</span><span class="nm">Buy here</span><span class="nt">${count(empty, 'free slot')}</span></button>` : empty ? `<div class="tc slot"><span class="face"></span><span class="nm">${count(empty, 'free slot')}</span></div>` : '') : !L.troops.length ? '<p class="quiet wide">Nobody is guarding it. A troop that can hold land may walk in.</p>' : ''}</div>${detail}${go}</div>`;
+      <div class="cards">${cards}${mine ? (buyable && empty ? `<button class="tc slot buy" data-do="buyat" data-id="${id}"><span class="face">${Icons.svg('plus', { size: 22 })}</span><span class="nm">Buy here</span><span class="nt">${count(empty, 'free slot')}</span></button>` : empty ? `<div class="tc slot"><span class="face"></span><span class="nm">${count(empty, 'free slot')}</span></div>` : '') : !L.troops.length ? '<p class="quiet wide">Nobody is guarding it. A troop that can hold land may walk in.</p>' : ''}</div>${detail}${go}${mine ? '' : armyCard(book.army(L.owner))}</div>`;
   }
 
   function buySheet(book, ui) {
     const at = ui.at, R = READ.res(book.state, book.me), spent = ui.spent(), here = ui.basket.filter(b => b.at === at), places = ui.places(), room = at ? book.free(at) - here.length : 0;
     const left = r => (R[r] || 0) - (spent[r] || 0);
-    const rows = book.troops.units.map(u => {
-      const n = here.filter(b => b.unit === u.id).length, lack = book.cost(u.id).filter(c => left(c[0]) < c[1]); const ok = !lack.length && room > 0 && ((book.legal && book.legal.buy) || []).some(b => b.unit === u.id && b.territories.includes(at));
+    const rows = book.list(book.me).map(u => {
+      const price = RES.map(r => [r, book.price(u.id)[r] || 0]).filter(c => c[1]), n = here.filter(b => b.unit === u.id).length, lack = price.filter(c => left(c[0]) < c[1]); const ok = !lack.length && room > 0 && ((book.legal && book.legal.buy) || []).some(b => b.unit === u.id && b.territories.includes(at));
       const spot = ((book.legal && book.legal.buy) || []).find(b => b.unit === u.id), here2 = !spot || spot.territories.includes(at); const why = !here2 ? 'Cannot be built here' : room > 0 && lack.length ? 'Needs ' + list(lack.map(c => (c[1] - left(c[0])) + ' more ' + c[0])) : '';
-      return `<li class="${n ? 'in' : ''}"><div class="top">${block(book, u.id, book.me, 48)}<div class="id"><b>${esc(u.name)}</b><span class="cost">${resLine(u.cost)}</span></div>
+      return `<li class="${n ? 'in' : ''}"><div class="top">${block(book, u.id, book.me, 48)}<div class="id"><b>${esc(u.name)}</b>${onlyYours(u)}<span class="cost">${resLine(book.price(u.id))}</span></div>
         <div class="step"><button data-do="less" data-id="${esc(u.id)}" aria-label="One ${esc(u.name)} fewer" ${n ? '' : 'disabled'}>${Icons.svg('minus', { size: 18 })}</button><output>${n}</output><button data-do="more" data-id="${esc(u.id)}" aria-label="One ${esc(u.name)} more" ${ok ? '' : 'disabled'}>${Icons.svg('plus', { size: 18 })}</button></div></div>
         ${points(u, book)}${why ? `<p class="why">${esc(why)}</p>` : ''}</li>`;
     }).join('');
@@ -408,7 +418,7 @@
   function orderSheet(book, ui) {
     const { from, to, kind } = ui.order, A = book.land(from), D = book.land(to), t = book.lands[to]; const move = book.targets(from)[to][kind], all = move.units, most = book.most(from, to, kind), picked = A.troops.filter(q => ui.picked.has(q.id)), war = kind !== 'move';
     const chance = war && picked.length ? ui.odds(from, to, picked.map(q => q.id), kind) : 0; const n = picked.length; const canHold = picked.some(q => book.unit(q.unit).capture !== false);
-    const hint = q => { if (!war || !D.troops.length) return {}; const u = book.unit(q.unit), a = D.troops.reduce((n, d) => n + ((u.strong || []).includes(d.unit) ? 1 : 0) - ((u.weak || []).includes(d.unit) ? 1 : 0), 0); return a > 0 ? { note: 'Strong here', noteCls: 'good' } : a < 0 ? { note: 'Weak here', noteCls: 'bad' } : {}; };
+    const hint = q => { if (!war || !D.troops.length) return {}; const u = book.unit(q.unit), a = D.troops.reduce((n, d) => n + ((u.strong || []).includes(book.base(d.unit)) ? 1 : 0) - ((u.weak || []).includes(book.base(d.unit)) ? 1 : 0), 0); return a > 0 ? { note: 'Strong here', noteCls: 'good' } : a < 0 ? { note: 'Weak here', noteCls: 'bad' } : {}; };
     const burn = war ? picked.reduce((n, q) => n + ((book.unit(q.unit).upkeep || {}).oil || 0), 0) : 0;
     const cards = A.troops.filter(q => all.includes(q.id)).map(q => { const on = ui.picked.has(q.id); return troopCard(book, q, book.me, Object.assign({ btn: 'pick', on, cls: on ? 'on' : 'off', size: 42, mark: on ? Icons.svg('check', { size: 16, cls: 'mk' }) : '' }, on ? hint(q) : { note: 'Stays' })); }).join('');
     /* those who cannot go are shown too, with the reason */
@@ -431,7 +441,7 @@
 
   function guideScreen(book, ui) {
     return `<header class="tab" style="${book.vars(book.me)}"><h2><span>Your six troops</span></h2><button class="x" data-do="close" aria-label="Close">${Icons.svg('close', { size: 20 })}</button></header>
-      <div class="body six"><p class="rule"><b>Every die:</b> 4 or more is a hit. <span class="good">Strong: 3 or more.</span> <span class="bad">Weak: only 5 or more.</span></p>${book.troops.units.map(u => `<article>${block(book, u.id, book.me, 60)}<div><h3>${esc(u.name)}</h3><div class="cost">${resLine(u.cost)}<span class="hpz">${pips(u.hp, u.hp)}</span></div>${points(u, book)}</div></article>`).join('')}</div>${ui.extra || ''}`;
+      <div class="body six"><p class="rule"><b>Every die:</b> 4 or more is a hit. <span class="good">Strong: 3 or more.</span> <span class="bad">Weak: only 5 or more.</span></p>${armyCard(book.army(book.me))}${book.list(book.me).map(u => `<article>${block(book, u.id, book.me, 60)}<div><h3>${esc(u.name)}${onlyYours(u)}</h3><div class="cost">${resLine(book.price(u.id))}<span class="hpz">${pips(u.hp, u.hp)}</span></div>${points(u, book)}</div></article>`).join('')}</div>${ui.extra || ''}`;
   }
 
   /* ================================================================== TRUCES
@@ -442,7 +452,7 @@
   const pactWith = (book, q) => q == null || q === book.me ? null : trucesOf(book).pacts.find(x => (x.a === book.me && x.b === q) || (x.b === book.me && x.a === q)) || null;
   const offered = (book, from, to) => trucesOf(book).offers.some(x => x.from === from && x.to === to);
   const rounds = n => count(n, 'round');
-  const rivalTag = (book, i, p) => i === book.me || p.alive === false || !trucesOn(book) ? 'span' : `button data-do="rival" data-id="${i}"`;
+  const rivalTag = (book, i, p) => i === book.me || p.alive === false || !(trucesOn(book) || book.army(i)) ? 'span' : `button data-do="rival" data-id="${i}"`;
   const truceSay = (book, i) => { const x = pactWith(book, i); return x ? `, truce, ${rounds(x.left)} left` : ''; };
   const truceMark = (book, i) => { const x = pactWith(book, i), t = x ? x.left : offered(book, i, book.me) ? '!' : offered(book, book.me, i) ? '?' : ''; return t === '' ? '' : `<i class="tr">${Icons.svg('truce', { size: 13 })}${t}</i>`; };
   const truceLine = (book, q) => `<div class="truce">${Icons.svg('truce', { size: 26 })}<p><b>Truce with ${esc(book.name(q))}: ${rounds(pactWith(book, q).left)} left</b><br>You cannot attack or bombard each other.</p></div>`;
@@ -450,13 +460,14 @@
   const trucePrice = book => Object.fromEntries(RES.map(r => [r, book.rules.trucePrice || 0]));
   const truceLack = book => { const R = READ.res(book.state, book.me), o = {}; RES.forEach(r => { const n = (book.rules.trucePrice || 0) - (R[r] || 0); if (n > 0) o[r] = n; }); return o; };
 
-  /* one rival: what they hold, and the truce between you */
+  /* one rival: what they hold, the truce between you, and their army */
   function rivalSheet(book, ui) {
     const q = ui.id, n = esc(book.name(q)), can = truceCan(book), x = pactWith(book, q), T = book.map.territories.filter(t => book.land(t.id).owner === q), caps = T.filter(t => t.capital).length, lack = words(truceLack(book));
     const other = trucesOf(book).pacts.filter(p => p !== x && (p.a === q || p.b === q)).map(p => `${esc(book.name(p.a === q ? p.b : p.a))} (${rounds(p.left)} left)`), alive = READ.players(book.state).filter(p => p.alive !== false).length;
     const say = (title, text) => `<div class="truce">${Icons.svg('truce', { size: 26 })}<p><b>${title}</b><br>${text}</p></div>`, btn = (act, label, cls) => `<button class="btn ${cls || ''}" data-do="${act}" data-id="${q}">${label}</button>`;
     let body, foot = '';
-    if (x && ui.sure && can.end.includes(q)) { body = say(`Break the truce with ${n}?`, `You pay them ${resLine(trucePrice(book), '', 16)}. Everyone is told. Then you may attack them at once.`); foot = btn('trucekeep', 'Keep it', 'ghost') + btn('trucebreak', 'Break the truce'); }
+    if (!trucesOn(book)) body = '';
+    else if (x && ui.sure && can.end.includes(q)) { body = say(`Break the truce with ${n}?`, `You pay them ${resLine(trucePrice(book), '', 16)}. Everyone is told. Then you may attack them at once.`); foot = btn('trucekeep', 'Keep it', 'ghost') + btn('trucebreak', 'Break the truce'); }
     else if (x) { body = truceLine(book, q); if (can.end.includes(q)) foot = btn('trucesure', 'Break the truce…', 'ghost');
       else if (book.mine() && book.state.phase !== 'fortify' && lack) { body += `<p class="quiet">Breaking it costs ${book.rules.trucePrice} of each resource. <b class="bad">You are missing ${lack}.</b></p>`; foot = '<button class="btn" disabled>Break the truce</button>'; }
       else body += `<p class="quiet">${book.mine() ? 'Your attacks are over this turn, so it can be broken on your next turn.' : 'It can be broken on your own turn.'}</p>`; }
@@ -464,7 +475,7 @@
     else if (offered(book, book.me, q)) body = say('Your offer is open', `${n} answers on their next turn. If they do not, it lapses. If you attack them first, it is off.`);
     else { body = say(`Offer ${n} a truce?`, `If they accept, neither of you can attack or bombard the other for ${rounds(book.rules.truceRounds)}.`); if (can.offer.includes(q)) foot = btn('truceoffer', 'Offer a truce');
       else body += `<p class="quiet">${alive < 3 ? 'Only two players are left, so there can be no truce.' : !book.mine() ? 'You can offer it on your turn.' : book.state.phase !== 'buy' ? 'You can offer it in step 1, Build and move.' : 'The two of you hold every capital, so there can be no truce.'}</p>`; }
-    return tab(book, q, book.name(q), `<small>${count(caps, 'capital')}, ${count(T.length, 'land')}</small>`) + `<div class="body">${body}${other.length ? `<p class="quiet">Also has a truce with ${list(other)}.</p>` : ''}</div>${foot ? `<footer class="foot">${foot}</footer>` : ''}`;
+    return tab(book, q, book.name(q), `<small>${count(caps, 'capital')}, ${count(T.length, 'land')}</small>`) + `<div class="body">${body}${other.length ? `<p class="quiet">Also has a truce with ${list(other)}.</p>` : ''}${ui.sure ? '' : armyCard(book.army(q))}</div>${foot ? `<footer class="foot">${foot}</footer>` : ''}`;
   }
 
   /* an offer that waits for an answer: a small card under the top bar. The map stays usable, and playing on is an answer too */
@@ -742,7 +753,7 @@
     /* the troop picked on the sheet of this land: an order from there is for that one */
     const chosen = from => view && view.type === 'land' && view.id === from && view.troop ? book.land(from).troops.filter(q => String(q.id) === view.troop).map(q => q.id) : null;
     function openOrder(from, to) { const kind = book.targets(from)[to].attack ? 'attack' : 'move', one = chosen(from), able = book.targets(from)[to][kind].units; show({ type: 'order', order: { from, to, kind }, picked: new Set(one && able.includes(one[0]) ? one : book.crew(from, to, kind)), odds }); map.select(from, { [to]: 1 }); map.show([to], sheetH(), to, .82); setTimeout(() => { if (view && view.type === 'order') map.link(from, to); }, calm() ? 0 : 280); }
-    function openBuy(at) { known.buy = 1; const pl = places(); const pref = at && pl.includes(at) ? at : pl.filter(p => book.free(p) > 0)[0] || pl[0] || null; const v = { type: 'buy', at: pref, basket: [], places, spent() { const s = {}; v.basket.forEach(b => book.cost(b.unit).forEach(c => { s[c[0]] = (s[c[0]] || 0) + c[1]; })); return s; } }; map.select(null); show(v); }
+    function openBuy(at) { known.buy = 1; const pl = places(); const pref = at && pl.includes(at) ? at : pl.filter(p => book.free(p) > 0)[0] || pl[0] || null; const v = { type: 'buy', at: pref, basket: [], places, spent() { const s = {}; v.basket.forEach(b => { const c = book.price(b.unit); for (const r in c) s[r] = (s[r] || 0) + c[r]; }); return s; } }; map.select(null); show(v); }
     async function run(a) { if (book.locked) return; lead = null; close(); book.locked = true; try { await cb.act(a); } catch (e) { toast(e.message); } book.locked = false; }
     const strikeAll = (f, t) => run({ type: 'strike', from: f, to: t, units: book.crew(f, t, 'strike') });
     const moveAll = (f, t) => { const c = book.crew(f, t, 'move'); if (!c.length) return toast(book.lands[t].name + ' is full'); return run({ type: 'move', from: f, to: t, units: c }); };
@@ -904,5 +915,5 @@
     return ui;
   }
 
-  root.WarUI = { mount, connect, follow, ending, READ, PALETTE, parts: { makeBook, matchups, createMap, topBar, bottomBar, territorySheet, buySheet, orderSheet, tradeSheet, guideScreen, battleScreen } };
+  root.WarUI = { mount, connect, follow, ending, armyCard, READ, PALETTE, parts: { makeBook, matchups, createMap, topBar, bottomBar, territorySheet, buySheet, orderSheet, tradeSheet, guideScreen, battleScreen } };
 })(window);

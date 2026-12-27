@@ -373,6 +373,49 @@ const DATA = {
   "break": 0
  }
 },
+  /* The three armies, each written as what is different from the common game: one strength, one weakness, one signature troop.
+     rules = numbers used instead of the ones below (startXp: experience of a new troop, 3 = Veteran; landPays: the most one land pays,
+     a capital's extra not counted; mustLeave: how many stay behind); cost = added to a price; troop = the base troop with these fields
+     changed; notes = what the card of a land says instead. Balanced with bot matches, one of each army on Six Realms. */
+  factions: [
+ {
+  "id": "lattice",
+  "name": "The Lattice",
+  "line": "Finely made, and hard to break.",
+  "strong": "Every troop starts as a Veteran: its dice need 1 less to hit.",
+  "weak": "Infantry costs 1 more food.",
+  "rules": { "startXp": 3 },
+  "cost": { "INF": { "food": 1 } },
+  "troop": { "id": "FTK", "base": "TNK", "name": "Fortress Tank", "short": "a Tank whose armour stops the first 2 hits, not 1.",
+   "power": "Rolls 2 dice, and its armour stops the first 2 hits in every battle. Cannot attack mountains.",
+   "special": { "key": "armour", "value": 2, "text": "" } }
+ },
+ {
+  "id": "groundswell",
+  "name": "Groundswell",
+  "line": "Cheap troops, shoulder to shoulder.",
+  "strong": "Infantry costs 1 less food.",
+  "weak": "Cities pay only 1, not 2.",
+  "rules": { "landPays": 1 },
+  "cost": { "INF": { "food": -1 } },
+  "notes": { "city": "City: pays Groundswell only 1. Troops here heal 1 each turn." },
+  "troop": { "id": "MOR", "base": "ART", "name": "Mortar Team", "short": "Artillery that fires 3 shells at a time, not 2.",
+   "power": "Fires 3 shells at the land next door, once a turn. Nobody can shoot back. Does not march in.",
+   "strikeDice": 3 }
+ },
+ {
+  "id": "hush",
+  "name": "The Hush",
+  "line": "Arrive first, shoot first, be gone.",
+  "strong": "Nobody has to stay behind. The whole army may go.",
+  "weak": "Every troop costs 1 more.",
+  "rules": { "mustLeave": 0 },
+  "cost": { "INF": { "food": 1 }, "RKT": { "steel": 1 }, "TNK": { "steel": 1 }, "ART": { "steel": 1 }, "AIR": { "oil": 1 }, "NJP": { "money": 1 } },
+  "troop": { "id": "NJP", "base": "PAR", "name": "Night Jumpers", "short": "Paratroopers who shoot before the enemy can.",
+   "power": "Jumps over one land and attacks what is behind it. In the first clash it shoots before the enemy can.",
+   "first": 1 }
+ }
+],
   rules: {
  "start": {
   "food": 3,

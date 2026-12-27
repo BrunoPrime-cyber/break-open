@@ -223,8 +223,8 @@
     }
 
     return {
-      newRoom: (name, settings) => enter('create', { name, settings }),
-      join: (code, name) => enter('join', { code: String(code).trim().toUpperCase(), name }),
+      newRoom: (name, settings, faction) => enter('create', { name, settings, faction }),
+      join: (code, name, faction) => enter('join', { code: String(code).trim().toUpperCase(), name, faction }),
       async resume(only) {
         const s = seat || stored();
         if (!s || (only && s.code !== only)) return false;
